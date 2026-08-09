@@ -9,23 +9,15 @@ import {
   fetchTileDataForLayer,
 } from "./kasaneTileData";
 
-/** クエリを伴う取得は重いので、これより引くと取りに行かない */
-const QUERY_MIN_ZOOM = 17;
-
-/** 粗い1枚より細かい複数枚のほうがサーバーが速いので、1段細かいタイルで取る */
+/** 粗い1枚より細かい複数枚のほうがサーバーが速い */
 const QUERY_ZOOM_OFFSET = 1;
 
-/**
- * レイヤー一覧を merge した1本のクエリを deck.gl の TileLayer へ変換するフック。
- * データ取得は kasaneTileData、サブレイヤー生成は kasaneSublayers に分離している。
- */
 export function useKasaneTileLayer() {
   const layers = useLayerStore((s) => s.layers);
   const queryRevision = useLayerStore((s) => s.queryRevision);
   const cacheRevision = useLayerStore((s) => s.cacheRevision);
   const setLoading = useLayerStore((s) => s.setLoading);
 
-  // 0 ⇔ 1 の境界でのみ Zustand に通知する。
   const loadingCount = useRef(0);
 
   const incrementLoading = useCallback(() => {
@@ -49,9 +41,7 @@ export function useKasaneTileLayer() {
     };
   }, []);
 
-  // 「変更を保存」やレイヤーの増減（queryRevision）のときだけクエリを組み直す。
-  // 編集途中の入力でタイルを取り直さないための意図的な依存関係。
-  // biome-ignore lint/correctness/useExhaustiveDependencies: queryRevision で明示的に確定させる
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 保存時(queryRevision)だけ組み直す
   const merged = useMemo(
     () => createMergedQuery(useLayerStore.getState().layers),
     [queryRevision],
@@ -64,16 +54,14 @@ export function useKasaneTileLayer() {
       new TileLayer<VoxelGeometry[]>({
         id: `kasane-merged-tile-layer-${merged.key}-${cacheRevision}`,
         data: null,
-        minZoom: QUERY_MIN_ZOOM,
         maxZoom: merged.maxZoom,
         zoomOffset: QUERY_ZOOM_OFFSET,
         tileSize: 256,
         maxCacheSize: 48,
-        maxRequests: 4, // サーバーのパンク（ERR_CONNECTION_REFUSED）を防ぐための同時リクエスト数制限
+        maxRequests: 4,
 
         refinementStrategy: "best-available",
 
-        // 新しいタイルが画面に入るたびに呼ばれ、Kasaneからデータを取得する。
         getTileData: (tile) =>
           fetchTileDataForLayer(
             tile,
@@ -83,7 +71,6 @@ export function useKasaneTileLayer() {
             decrementLoading,
           ),
 
-        // 返ってきた時空間IDはボクセルではなく点として描画する。
         renderSubLayers: (props) => {
           const tileData = props.data as VoxelGeometry[] | null;
           if (!tileData || tileData.length === 0) return null;

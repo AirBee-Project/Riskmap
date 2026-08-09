@@ -5,10 +5,8 @@ import type { TableDataType, TableRef } from "../../api/kasane/types";
 import { useLayerStore } from "../../stores/layerStore";
 import styles from "./LayerSelectModal.module.scss";
 
-/** 罫線を途切れさせないために描く空行の総行数 */
 const MIN_ROWS = 9;
 
-/** 型ごとのバッジ色。int=オレンジ / enum=青 / float=紫 */
 const BADGE_CLASS: Partial<Record<TableDataType, string>> = {
   Int: styles.badgeInt,
   Enum: styles.badgeEnum,
@@ -25,11 +23,6 @@ function TypeBadge({ dataType }: { dataType: TableDataType }) {
   );
 }
 
-/**
- * 「新規レイヤーを選択」パネル。
- * サーバー上に存在する全データベースの全テーブルを一覧表示し、
- * 行をクリックすると左パネルのレイヤーとして追加する。
- */
 export default function LayerSelectModal() {
   const isOpen = useLayerStore((s) => s.isSelectorOpen);
   const tables = useLayerStore((s) => s.availableTables);
@@ -40,7 +33,6 @@ export default function LayerSelectModal() {
   const addLayer = useLayerStore((s) => s.addLayer);
   const setError = useLayerStore((s) => s.setError);
 
-  // 開くたびに一覧を取り直す（テーブルはサーバー側で増減しうるため）
   useEffect(() => {
     if (!isOpen || !isKasaneConfigured()) return;
     const controller = new AbortController();
@@ -58,7 +50,6 @@ export default function LayerSelectModal() {
     return () => controller.abort();
   }, [isOpen, setAvailableTables, setTablesLoading, setError]);
 
-  // Escape でも閉じられるようにする
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -76,7 +67,6 @@ export default function LayerSelectModal() {
 
   return (
     <div className={styles.overlay}>
-      {/* 背景。クリックで閉じる（Escape でも閉じられる） */}
       <button
         type="button"
         className={styles.backdrop}

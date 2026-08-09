@@ -2,14 +2,8 @@ import { COLOR_SCALE_MAX, COLOR_SCALE_MIN } from "../../stores/layerStore";
 import { createHeatmapColorScale } from "../../utils/color/heatmap";
 import styles from "./LayerItem.module.scss";
 
-/**
- * 0-100 の値と色の対応を示すカラーバー。
- * 地図の描画と同じヒートマップ関数からグラデーションを作るので、見た目が一致する。
- */
-
 const scale = createHeatmapColorScale([COLOR_SCALE_MIN, COLOR_SCALE_MAX]);
 
-/** グラデーションの分割数。多すぎても見た目は変わらないので 20 で刻む */
 const STOPS = 20;
 
 const gradient = `linear-gradient(to right, ${Array.from(

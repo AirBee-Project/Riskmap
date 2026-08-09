@@ -24,7 +24,6 @@ type LayerItemProps = {
   layer: Layer;
 };
 
-/** 入力途中の空文字を許すため、数値フィールドは文字列で持つ */
 type BufferDraft = Record<keyof BufferConfig, string>;
 
 function toNumber(text: string, fallback: number): number {
@@ -33,10 +32,6 @@ function toNumber(text: string, fallback: number): number {
   return Number.isNaN(n) ? fallback : n;
 }
 
-/**
- * 左パネルに積まれた1レイヤー。
- * 折りたたみ時はタイトルと操作アイコンのみ、展開するとクエリの値を編集できる。
- */
 export default function LayerItem({ layer }: LayerItemProps) {
   const [expanded, setExpanded] = useState(false);
   const removeLayer = useLayerStore((s) => s.removeLayer);
@@ -80,8 +75,7 @@ export default function LayerItem({ layer }: LayerItemProps) {
     commitQuery();
   };
 
-  // レイヤーは merge して1本のクエリとして取得しているため、
-  // キャッシュは個別ではなくまとめて破棄する。
+  // merge で1本にまとめているのでキャッシュも一括で捨てる
   const handleClearCache = async () => {
     await clearAllCache();
     incrementCacheRevision();
@@ -187,17 +181,12 @@ type NumericScaleEditorProps = {
   onMaxChange: (value: string) => void;
 };
 
-/**
- * Int / Float 用のカラースケール編集。
- * 最小値・最大値を変えると、直下の直線の始点・終点がカラーバーの目盛りに合わせて動く。
- */
 function NumericScaleEditor({
   min,
   max,
   onMinChange,
   onMaxChange,
 }: NumericScaleEditorProps) {
-  // グラフの横軸はカラーバーと同じ 0-100。範囲外を入力しても枠内に収める。
   const clamp = (v: number) =>
     Math.max(COLOR_SCALE_MIN, Math.min(COLOR_SCALE_MAX, v));
   const x1 = clamp(toNumber(min, COLOR_SCALE_MIN));
@@ -265,10 +254,6 @@ type EnumScaleEditorProps = {
   ) => void;
 };
 
-/**
- * Enum 用のカラースケール編集。
- * 選択肢ごとに 0-100 の値を与えることで、文字列を色に一対一対応させる。
- */
 function EnumScaleEditor({ values, onChange }: EnumScaleEditorProps) {
   const choices = Object.keys(values);
 

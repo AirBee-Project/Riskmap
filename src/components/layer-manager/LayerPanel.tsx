@@ -13,11 +13,6 @@ const TABS: { id: TabId; label: string }[] = [
   { id: "route", label: "航路生成" },
 ];
 
-/**
- * 画面左のメインパネル。
- * 「レイヤーを追加」で新規レイヤー選択パネルを開き、選んだテーブルを
- * クエリ付きレイヤーとしてここに積み上げていく。
- */
 export default function LayerPanel() {
   const [activeTab, setActiveTab] = useState<TabId>("map");
 
@@ -25,7 +20,6 @@ export default function LayerPanel() {
   const error = useLayerStore((s) => s.error);
   const openSelector = useLayerStore((s) => s.openSelector);
 
-  // 実効型が混ざったまま merge すると kasane が 400 を返すため、先に知らせる
   const mixed = mixedValueTypes(layers);
 
   return (

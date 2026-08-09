@@ -15,8 +15,7 @@ interface MapStore {
 }
 
 export const useMapStore = create<MapStore>((set) => ({
-  // plateau データが入っている室蘭付近。クエリは QUERY_MIN_ZOOM 以上でしか走らないので、
-  // 初期ズームもそれを超える値にしておく。
+  // plateau データが入っている室蘭付近
   viewState: {
     longitude: 141.00368,
     latitude: 42.35186,

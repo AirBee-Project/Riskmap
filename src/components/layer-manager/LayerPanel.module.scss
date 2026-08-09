@@ -10,7 +10,6 @@
   pointer-events: auto;
 }
 
-/* タブ帯。アクティブなタブだけがパネル本体と地続きに見えるようにする */
 .tabs {
   display: flex;
   align-items: flex-end;
@@ -62,7 +61,6 @@
   width: 100%;
   padding: 0.55rem;
   border: 1px solid rgba(9, 107, 99, 0.35);
-  /* 左右が半円になるまで丸める */
   border-radius: 999px;
   background: #ffffff;
   color: #374151;

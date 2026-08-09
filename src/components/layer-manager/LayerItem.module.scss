@@ -25,7 +25,6 @@
   color: #111827;
 }
 
-/* キャッシュクリア / 削除 / 展開の3アイコン。Senri の actionGroupHorizontal に合わせる */
 .actions {
   display: flex;
   flex-direction: row;
@@ -69,7 +68,6 @@
   font-size: 0.75rem;
   font-family: inherit;
   color: #111827;
-  /* クリックで増減するスピナーは出さず、直接入力だけにする */
   appearance: textfield;
   -moz-appearance: textfield;
 
@@ -95,13 +93,11 @@
   cursor: pointer;
 }
 
-/* カラースケールの折れ線グラフ。横軸は下のカラーバーと同じ 0-100 */
 .graph {
   position: relative;
   height: 5.5rem;
 }
 
-/* 線だけを引き伸ばす。ハンドルは下の .graphHandle で別に置く */
 .graphLine {
   display: block;
   width: 100%;
@@ -115,7 +111,7 @@
   }
 }
 
-/* SVG を引き伸ばすと円が楕円になるため、ハンドルは DOM 側で正円として描く */
+/* SVG を引き伸ばすと楕円になるので DOM 側で正円にする */
 .graphHandle {
   position: absolute;
   width: 0.55rem;
@@ -138,7 +134,6 @@
   color: #6b7280;
 }
 
-/* Enum: 選択肢ごとに 0-100 の値を入力させる2列グリッド */
 .enumGrid {
   display: grid;
   grid-template-columns: 1fr 1fr;

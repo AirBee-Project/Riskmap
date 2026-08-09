@@ -92,7 +92,7 @@ export default function MapContainer() {
         return `${object.voxelId}`;
       }}
     >
-      <MapGL mapStyle="https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json" />
+      <MapGL mapStyle="https://basemaps.cartocdn.com/gl/positron-gl-style/style.json" />
     </DeckGL>
   );
 }

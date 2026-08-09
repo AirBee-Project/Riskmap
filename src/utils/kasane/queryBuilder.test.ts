@@ -42,7 +42,6 @@ describe("buildLayerQuery", () => {
     };
     const query = buildLayerQuery(layer);
 
-    // 外側が F（最後に積まれる）、その内側が X。Y は半径0なので積まれない。
     expect(query.type).toBe("falloffLinearF");
     expect(query.radius).toBe(2);
     expect(query.z).toBe(25);
@@ -59,7 +58,6 @@ describe("buildLayerQuery", () => {
     expect(query.output_type).toBe("Int");
     expect(query.default).toBe(0);
     expect(query.input.type).toBe("source");
-    // 0-100 を選択肢数で等分した初期値が入る
     expect(query.mapping).toEqual([
       { from: "low", to: 0 },
       { from: "mid", to: 50 },
@@ -88,7 +86,6 @@ describe("buildMergedQuery", () => {
     expect(query.type).toBe("merge");
     expect(query.policy).toBe("max");
     expect(query.default).toBe(0);
-    // 左畳み込みなので、左側にさらに merge がぶら下がる
     expect(query.left.type).toBe("merge");
     expect(query.left.left.type).toBe("source");
     expect(query.left.right.type).toBe("mapValues");

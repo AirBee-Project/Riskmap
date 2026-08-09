@@ -1,9 +1,5 @@
 import { z } from "zod";
 
-/**
- * Kasane OpenAPI (agent/Rules/openapi.yaml) の components を写した zod スキーマ・型。
- */
-
 export const TableDataTypeSchema = z.enum([
   "Text",
   "Int",
@@ -17,7 +13,6 @@ export type TableDataType = z.infer<typeof TableDataTypeSchema>;
 export const ZoomLevelPolicySchema = z.enum(["Error", "Ignore", "Normalize"]);
 export type ZoomLevelPolicy = z.infer<typeof ZoomLevelPolicySchema>;
 
-/** 同一空間に複数の値が集まったときの集約規則 */
 export const MergePolicyKindSchema = z.enum([
   "overwrite",
   "keepExisting",
@@ -29,7 +24,6 @@ export const MergePolicyKindSchema = z.enum([
 ]);
 export type MergePolicyKind = z.infer<typeof MergePolicyKindSchema>;
 
-/** 範囲指定の時空間ID（リクエストで使用） */
 export type RangeId = {
   z: number;
   f: [number, number];
@@ -38,13 +32,11 @@ export type RangeId = {
   type: "rangeId";
 };
 
-/** /query, /data/search に渡す空間ID（今回は範囲指定のみ使用） */
 export type SpatialIdRequest = RangeId;
 
 // biome-ignore lint/suspicious/noExplicitAny: クエリを手で組み立てられるようにするため
 export type QueryNode = any;
 
-/** /query のリクエストボディ */
 export type ExecuteQueryRequest = {
   value_type?: TableDataType | null;
   spatial_ids: SpatialIdRequest[];
@@ -74,10 +66,6 @@ export const DatabaseInfoResponseSchema = z.object({
 export type DatabaseInfo = z.infer<typeof DatabaseInfoResponseSchema>;
 export const DatabaseListSchema = z.array(DatabaseInfoResponseSchema);
 
-/**
- * テーブルの値に対する制約。`type` で種類が決まる判別共用体。
- * Enum の `choices` はカラースケールの初期割り当てに使う。
- */
 export const TableConstraintsSchema = z.union([
   z.object({
     type: z.literal("Text"),
@@ -103,7 +91,6 @@ export const TableConstraintsSchema = z.union([
 ]);
 export type TableConstraints = z.infer<typeof TableConstraintsSchema>;
 
-/** テーブル一覧が返す軽量ビュー（TableSummary） */
 export const TableSummarySchema = z.object({
   name: z.string(),
   data_type: TableDataTypeSchema,
@@ -114,5 +101,4 @@ export const TableSummarySchema = z.object({
 export type TableInfo = z.infer<typeof TableSummarySchema>;
 export const TableListSchema = z.array(TableSummarySchema);
 
-/** レイヤー選択パネルの1行。テーブルにDB名を添えたもの */
 export type TableRef = TableInfo & { database: string };

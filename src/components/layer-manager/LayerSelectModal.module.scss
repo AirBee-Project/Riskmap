@@ -66,7 +66,6 @@
   color: #111827;
 }
 
-/* 行全体がレイヤー追加のボタンとして働く */
 .row {
   cursor: pointer;
   transition: background 0.12s;
@@ -76,7 +75,6 @@
   }
 }
 
-/* 一覧が短くても罫線が続いて見えるようにする空行 */
 .fillerRow td {
   height: 3.4rem;
 }

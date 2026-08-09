@@ -20,6 +20,7 @@ import { createHeatmapColorScale } from "../../utils/color/heatmap";
 import {
   buildMergedQuery,
   mergedValueType,
+  wrapZoomOut,
 } from "../../utils/kasane/queryBuilder";
 import {
   type KasaneWorkerInput,
@@ -28,31 +29,26 @@ import {
 } from "../../workers/kasaneWorkerProtocol";
 import { KASANE_COLOR } from "./kasaneSublayers";
 
-/**
- * Kasaneタイルのデータ取得層。
- * レイヤー一覧を merge した1本のクエリを投げ、API通信・IndexedDBキャッシュ・
- * Workerでのジオメトリ変換をまとめる。
- */
-
 export const createWorker = () =>
   new Worker(new URL("../../workers/kasaneWorker.ts", import.meta.url), {
     type: "module",
   });
 
-// Kasaneのheatmap用カラースケール (0〜100 の固定範囲)
 const heatmapColorScale = createHeatmapColorScale([0, 100]);
 
-/** 全レイヤーを merge した1本のクエリと、その識別子 */
+/** 2^6=64分割で1セル約2px。これ以上細かくしても画面に出ない */
+const TILE_DETAIL_LEVELS = 6;
+
+/** 色はキャッシュに焼き込まれるので、配色を変えたら上げて古いタイルを捨てる */
+const CACHE_VERSION = 3;
+
 export type MergedQuery = {
   query: QueryNode;
   valueType: TableDataType | undefined;
-  /** 描画に使う最大ズームレベル（レイヤー中の最大値） */
   maxZoom: number;
-  /** キャッシュキー用。クエリ内容が変われば変わる */
   key: string;
 };
 
-/** 文字列を短い16進の指紋へ潰す（キャッシュキー用。衝突耐性は不要） */
 function fingerprint(text: string): string {
   let hash = 5381;
   for (let i = 0; i < text.length; i++) {
@@ -61,7 +57,6 @@ function fingerprint(text: string): string {
   return (hash >>> 0).toString(16);
 }
 
-/** レイヤー一覧から、タイル取得に必要な情報をまとめて作る */
 export function createMergedQuery(layers: Layer[]): MergedQuery | null {
   const query = buildMergedQuery(layers);
   if (!query) return null;
@@ -73,9 +68,6 @@ export function createMergedQuery(layers: Layer[]): MergedQuery | null {
   };
 }
 
-/**
- * 1次元配列(Float64Array)から、VoxelGeometryの配列へ復元する。
- */
 function unpackGeometries(payload: CachedTilePayload): VoxelGeometry[] {
   const { buffer, voxelIds, count, valueRefs, dictionary } = payload;
   const result: VoxelGeometry[] = new Array(count);
@@ -118,7 +110,6 @@ function mapDictionaryToColors(
   dictionary: unknown[],
   dataType: TableDataType | undefined,
 ) {
-  // 数値系はヒートマップ色、それ以外はデフォルト色で描画する
   const isHeatmap =
     dataType === undefined || dataType === "Int" || dataType === "Float";
   return dictionary.map((val) => {
@@ -211,27 +202,22 @@ function calculateRangeId(x: number, y: number, z: number): RangeId | null {
   };
 }
 
-/**
- * タイルデータの取得から加工・キャッシュまでを一元管理する関数。
- * IndexedDBにArrayBufferのキャッシュがあれば、API通信とWorker計算をスキップして高速化する。
- */
 async function fetchAndProcessTileData(
   cacheKey: string,
   merged: MergedQuery,
   rangeId: RangeId,
+  outputZoom: number,
   workerPool: Worker[],
   signal?: AbortSignal,
 ): Promise<VoxelGeometry[]> {
   const cachedPayload = await getCachedTile(cacheKey);
 
-  // valueRefs を持たない旧形式のキャッシュは値を復元できないため、ミス扱いで再取得する
   if (cachedPayload?.valueRefs) {
-    // キャッシュヒット: API通信・Worker計算をスキップし、バイナリデータから即座に復元する
     return unpackGeometries(cachedPayload);
   }
 
   const response = await executeQuery(
-    merged.query,
+    wrapZoomOut(merged.query, outputZoom),
     [rangeId],
     merged.valueType,
     signal,
@@ -269,7 +255,8 @@ export async function fetchTileDataForLayer(
     return [];
   }
 
-  const cacheKey = `merged-${merged.key}-${z}-${x}-${y}`;
+  const outputZoom = Math.min(merged.maxZoom, z + TILE_DETAIL_LEVELS);
+  const cacheKey = `merged-v${CACHE_VERSION}-${merged.key}-${z}-${x}-${y}-o${outputZoom}`;
 
   incrementLoading();
   try {
@@ -277,6 +264,7 @@ export async function fetchTileDataForLayer(
       cacheKey,
       merged,
       rangeId,
+      outputZoom,
       workerPool,
       signal,
     );

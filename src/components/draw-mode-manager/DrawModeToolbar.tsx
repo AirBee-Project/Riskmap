@@ -13,13 +13,9 @@ import DrawModeButton from "./DrawModeButton";
 import styles from "./DrawModeToolbar.module.scss";
 
 type DrawModeToolbarProps = {
-  /** trueの場合、通常は歯車ボタンだけを表示し、クリックで縦に展開する */
   collapsible?: boolean;
 };
 
-/**
- * @description ピッキングの切り替え、地図の自動回転、キャッシュクリアのUI。画面右下に表示される。
- */
 export default function DrawModeToolbar({
   collapsible = false,
 }: DrawModeToolbarProps) {
