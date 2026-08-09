@@ -1,0 +1,116 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.backdrop {
+  position: absolute;
+  inset: 0;
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: default;
+}
+
+.dialog {
+  position: relative;
+  width: min(64rem, 100%);
+  max-height: min(40rem, 100%);
+  display: flex;
+  flex-direction: column;
+  padding: 2.5rem 2rem;
+  background: #ffffff;
+  border-radius: 1.25rem;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.35);
+}
+
+.title {
+  margin: 0 0 1.75rem;
+  padding-left: 1rem;
+  font-size: 1.6rem;
+  font-weight: 500;
+  color: #111827;
+}
+
+.tableWrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.table th {
+  padding: 0.5rem 0.75rem 0.9rem;
+  border-bottom: 1px solid #e5e7eb;
+  color: #6b7280;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table td {
+  height: 3.4rem;
+  padding: 0.25rem 0.75rem;
+  border-bottom: 1px solid #eceef1;
+  color: #111827;
+}
+
+/* 行全体がレイヤー追加のボタンとして働く */
+.row {
+  cursor: pointer;
+  transition: background 0.12s;
+
+  &:hover {
+    background: rgba(9, 107, 99, 0.06);
+  }
+}
+
+/* 一覧が短くても罫線が続いて見えるようにする空行 */
+.fillerRow td {
+  height: 3.4rem;
+}
+
+.message {
+  padding: 2rem 0.75rem;
+  color: #9ca3af;
+  font-size: 0.85rem;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 3.6rem;
+  padding: 0.25rem 0.9rem;
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.badgeInt {
+  background: #f5a623;
+}
+
+.badgeEnum {
+  background: #17b0f0;
+}
+
+.badgeFloat {
+  background: #8b5cf6;
+}
+
+.badgeOther {
+  background: #9ca3af;
+}

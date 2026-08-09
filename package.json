@@ -1,0 +1,47 @@
+{
+  "name": "dronemap",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "format": "biome format --write .",
+    "check": "biome check --write .",
+    "lint": "biome lint .",
+    "typecheck": "tsc --noEmit",
+    "ci": "biome ci . && bun run typecheck && bun run test",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@deck.gl/core": "^9.1.11",
+    "@deck.gl/geo-layers": "^9.1.11",
+    "@deck.gl/layers": "^9.1.11",
+    "@deck.gl/react": "^9.1.11",
+    "@tabler/icons-react": "^3.31.0",
+    "deck.gl": "^9.1.11",
+    "dexie": "^4.4.4",
+    "immer": "^11.1.4",
+    "maplibre-gl": "^5.18.0",
+    "react": "^18.3.1",
+    "react-color": "^2.19.3",
+    "react-dom": "^18.3.1",
+    "react-map-gl": "^8.1.0",
+    "zod": "^4.3.6",
+    "zustand": "^5.0.12"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.4.2",
+    "@types/geojson": "^7946.0.16",
+    "@types/react": "^18.3.1",
+    "@types/react-color": "^3.0.13",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "lefthook": "^2.1.6",
+    "sass": "^1.100.0",
+    "typescript": "~5.6.2",
+    "vite": "^6.0.3",
+    "vitest": "^4.1.5"
+  }
+}

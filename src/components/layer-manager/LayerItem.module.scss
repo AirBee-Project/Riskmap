@@ -1,0 +1,187 @@
+.item {
+  flex-shrink: 0;
+  border: 1px solid #e3e6ea;
+  border-radius: 0.5rem;
+  background: #ffffff;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  padding: 0.5rem 0.5rem 0.5rem 0.7rem;
+}
+
+.headerExpanded {
+  border-bottom: 1px solid #eceef1;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: #111827;
+}
+
+/* キャッシュクリア / 削除 / 展開の3アイコン。Senri の actionGroupHorizontal に合わせる */
+.actions {
+  display: flex;
+  flex-direction: row;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.6rem 0.7rem 0.7rem;
+}
+
+.sectionLabel {
+  font-size: 0.75rem;
+  color: #374151;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-left: 0.6rem;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.75rem;
+  color: #374151;
+}
+
+.numberInput {
+  width: 3.1rem;
+  padding: 0.15rem 0.35rem;
+  border: 1px solid #d1d5db;
+  border-radius: 0.25rem;
+  font-size: 0.75rem;
+  font-family: inherit;
+  color: #111827;
+  /* クリックで増減するスピナーは出さず、直接入力だけにする */
+  appearance: textfield;
+  -moz-appearance: textfield;
+
+  &::-webkit-outer-spin-button,
+  &::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  &:focus {
+    outline: none;
+    border-color: #096b63;
+  }
+}
+
+.select {
+  padding: 0.15rem 0.2rem;
+  border: none;
+  background: transparent;
+  font-size: 0.75rem;
+  font-family: inherit;
+  color: #374151;
+  cursor: pointer;
+}
+
+/* カラースケールの折れ線グラフ。横軸は下のカラーバーと同じ 0-100 */
+.graph {
+  position: relative;
+  height: 5.5rem;
+}
+
+/* 線だけを引き伸ばす。ハンドルは下の .graphHandle で別に置く */
+.graphLine {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+
+  line {
+    stroke: #111827;
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+  }
+}
+
+/* SVG を引き伸ばすと円が楕円になるため、ハンドルは DOM 側で正円として描く */
+.graphHandle {
+  position: absolute;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin: -0.275rem 0 0 -0.275rem;
+  border: 1px solid #111827;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.colorBar {
+  height: 0.55rem;
+  border-radius: 0.15rem;
+}
+
+.colorBarTicks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.55rem;
+  color: #6b7280;
+}
+
+/* Enum: 選択肢ごとに 0-100 の値を入力させる2列グリッド */
+.enumGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem 1.2rem;
+  padding-left: 0.6rem;
+}
+
+.enumField {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  color: #374151;
+}
+
+.enumFieldLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.saveButton {
+  width: 100%;
+  padding: 0.4rem;
+  border: 1px solid #e3e6ea;
+  border-radius: 0.35rem;
+  background: #ffffff;
+  color: #374151;
+  font-size: 0.75rem;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+
+  &:hover {
+    background: rgba(9, 107, 99, 0.06);
+    border-color: #096b63;
+  }
+}
+
+.note {
+  padding-left: 0.6rem;
+  color: #9ca3af;
+  font-size: 0.65rem;
+  line-height: 1.4;
+}
