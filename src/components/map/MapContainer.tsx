@@ -6,6 +6,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useMapStore } from "../../stores/mapStore";
 import { useSpatialIdGroupStore } from "../../stores/spatialIdGroupStores";
 import { useKasaneTileLayer } from "./KasaneTileLayer";
+import { createPlateauLayer } from "./plateauLayer";
 
 export default function MapContainer() {
   const viewState = useMapStore((state) => state.viewState);
@@ -64,8 +65,10 @@ export default function MapContainer() {
   }, [isAutoRotating, setViewState]);
 
   const kasaneLayers = useKasaneTileLayer();
-
-  const layers: LayersList = useMemo(() => [...kasaneLayers], [kasaneLayers]);
+  const layers: LayersList = useMemo(
+    () => [createPlateauLayer(), ...kasaneLayers],
+    [kasaneLayers],
+  );
 
   return (
     <DeckGL
