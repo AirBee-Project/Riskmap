@@ -42,6 +42,18 @@ const TILE_DETAIL_LEVELS = 6;
 /** 色はキャッシュに焼き込まれるので、配色を変えたら上げて古いタイルを捨てる */
 const CACHE_VERSION = 3;
 
+const EARTH_CIRCUMFERENCE = 40075017;
+
+export function tileOutputZoom(tileZ: number, maxZoom: number): number {
+  return Math.min(maxZoom, tileZ + TILE_DETAIL_LEVELS);
+}
+
+export function cellSizeMeters(zoom: number, latitude: number): number {
+  return (
+    (EARTH_CIRCUMFERENCE * Math.cos((latitude * Math.PI) / 180)) / 2 ** zoom
+  );
+}
+
 export type MergedQuery = {
   query: QueryNode;
   valueType: TableDataType | undefined;
@@ -255,7 +267,7 @@ export async function fetchTileDataForLayer(
     return [];
   }
 
-  const outputZoom = Math.min(merged.maxZoom, z + TILE_DETAIL_LEVELS);
+  const outputZoom = tileOutputZoom(z, merged.maxZoom);
   const cacheKey = `merged-v${CACHE_VERSION}-${merged.key}-${z}-${x}-${y}-o${outputZoom}`;
 
   incrementLoading();

@@ -3,7 +3,11 @@ import type { VoxelGeometry } from "../../types/geometry/spatioTemporalId/voxelG
 
 export const KASANE_COLOR = { r: 220, g: 120, b: 20, a: 160 };
 
-export function createScatterLayer(id: string, data: VoxelGeometry[]) {
+export function createScatterLayer(
+  id: string,
+  data: VoxelGeometry[],
+  cellMeters: number,
+) {
   return new ScatterplotLayer({
     id: `${id}-scatter`,
     data,
@@ -18,10 +22,11 @@ export function createScatterLayer(id: string, data: VoxelGeometry[]) {
       d.color.b,
       d.color.a,
     ],
-    radiusMinPixels: 2,
-    radiusMaxPixels: 8,
-    // 常にカメラへ正対させ、傾けても潰れず球のように見せる
+    getRadius: cellMeters / 2,
+    radiusMinPixels: 1,
+    radiusMaxPixels: 24,
     billboard: true,
     pickable: true,
+    updateTriggers: { getRadius: cellMeters },
   });
 }

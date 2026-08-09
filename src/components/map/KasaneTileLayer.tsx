@@ -4,9 +4,11 @@ import { useLayerStore } from "../../stores/layerStore";
 import type { VoxelGeometry } from "../../types/geometry/spatioTemporalId/voxelGeometry";
 import { createScatterLayer } from "./kasaneSublayers";
 import {
+  cellSizeMeters,
   createMergedQuery,
   createWorker,
   fetchTileDataForLayer,
+  tileOutputZoom,
 } from "./kasaneTileData";
 
 /** 粗い1枚より細かい複数枚のほうがサーバーが速い */
@@ -74,7 +76,15 @@ export function useKasaneTileLayer() {
         renderSubLayers: (props) => {
           const tileData = props.data as VoxelGeometry[] | null;
           if (!tileData || tileData.length === 0) return null;
-          return createScatterLayer(props.id, tileData);
+          const { north, south } = props.tile.bbox as {
+            north: number;
+            south: number;
+          };
+          const cellMeters = cellSizeMeters(
+            tileOutputZoom(props.tile.index.z, merged.maxZoom),
+            (north + south) / 2,
+          );
+          return createScatterLayer(props.id, tileData, cellMeters);
         },
 
         updateTriggers: {
