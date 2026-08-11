@@ -12,6 +12,8 @@ import {
 /** 粗い1枚より細かい複数枚のほうがサーバーが速い */
 const QUERY_ZOOM_OFFSET = 1;
 
+const Z_RANGE: [number, number] = [-50, 500];
+
 export function useKasaneTileLayer() {
   const layers = useLayerStore((s) => s.layers);
   const queryRevision = useLayerStore((s) => s.queryRevision);
@@ -56,6 +58,7 @@ export function useKasaneTileLayer() {
         data: null,
         maxZoom: merged.maxZoom,
         zoomOffset: QUERY_ZOOM_OFFSET,
+        zRange: Z_RANGE,
         tileSize: 256,
         maxCacheSize: 48,
         maxRequests: 4,
