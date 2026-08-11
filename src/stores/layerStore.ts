@@ -27,7 +27,7 @@ export type Layer = {
   enumScale: EnumColorScale;
 };
 
-export const DEFAULT_BUFFER: BufferConfig = { x: 5, y: 5, f: 50 };
+export const DEFAULT_BUFFER: BufferConfig = { x: 5, y: 5, f: 30 };
 
 export const COLOR_SCALE_MIN = 0;
 export const COLOR_SCALE_MAX = 100;

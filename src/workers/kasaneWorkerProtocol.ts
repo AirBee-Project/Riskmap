@@ -24,6 +24,7 @@ export type KasaneWorkerInput = {
     dictionary: unknown[];
     defaultColor: RGBAColor;
     maxZoom: number;
+    stackDepth: number;
   };
 };
 

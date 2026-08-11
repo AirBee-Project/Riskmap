@@ -22,6 +22,7 @@ function writeGeometryToBuffers(
   i: number,
   geom: ReturnType<typeof voxelToGeometry>,
   cellColor: RGBAColor,
+  alpha: number,
 ) {
   polygonIndices[i] = i * 5;
 
@@ -38,7 +39,7 @@ function writeGeometryToBuffers(
   colorsArray[colorOffset] = cellColor.r;
   colorsArray[colorOffset + 1] = cellColor.g;
   colorsArray[colorOffset + 2] = cellColor.b;
-  colorsArray[colorOffset + 3] = cellColor.a;
+  colorsArray[colorOffset + 3] = alpha;
 }
 
 function parseRangeValue(
@@ -55,6 +56,7 @@ function parseRangeValue(
 function processSpatialId(
   sid: WorkerSpatialId,
   cellColor: RGBAColor,
+  alpha: number,
   positions: Float64Array,
   polygonIndices: Uint32Array,
   elevations: Float32Array,
@@ -80,6 +82,7 @@ function processSpatialId(
     i,
     geom,
     cellColor,
+    alpha,
   );
   voxelIds[i] = geom.voxelId;
 }
@@ -113,8 +116,20 @@ function writeFinalBuffer(
   return buffer;
 }
 
+/** 最大値のセル*/
+const STACK_PEAK_ALPHA = 100;
+
+/**
+ * 柱1本ぶんの合成が単セルと同じ不透明度になるよう、1枚あたりを割り戻す。
+ */
+function correctedAlpha(alpha: number, depth: number): number {
+  if (depth <= 1) return alpha;
+  if (alpha >= 255) return STACK_PEAK_ALPHA;
+  return Math.round(255 * (1 - (1 - alpha / 255) ** (1 / depth)));
+}
+
 function processWorkerPayload(payload: KasaneWorkerInput["payload"]) {
-  const { data, colors, dictionary, defaultColor } = payload;
+  const { data, colors, dictionary, defaultColor, stackDepth } = payload;
   let totalCount = 0;
   for (const group of data) {
     for (const _rawSid of group.spatialIds) {
@@ -132,11 +147,13 @@ function processWorkerPayload(payload: KasaneWorkerInput["payload"]) {
 
   for (const group of data) {
     const cellColor = colors[group.valueRef] ?? defaultColor;
+    const alpha = correctedAlpha(cellColor.a, stackDepth);
 
     for (const rawSid of group.spatialIds) {
       processSpatialId(
         rawSid as WorkerSpatialId,
         cellColor,
+        alpha,
         positions,
         polygonIndices,
         elevations,

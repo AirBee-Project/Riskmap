@@ -31,5 +31,6 @@ export function createScatterLayer(id: string, data: VoxelGeometry[]) {
     radiusMaxPixels: 24,
     billboard: true,
     pickable: true,
+    parameters: { depthWriteEnabled: false },
   });
 }

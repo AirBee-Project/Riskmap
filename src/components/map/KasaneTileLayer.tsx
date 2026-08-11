@@ -62,7 +62,8 @@ export function useKasaneTileLayer() {
         maxCacheSize: 48,
         maxRequests: 8,
 
-        refinementStrategy: "best-available",
+        refinementStrategy: "no-overlap",
+        debounceTime: 200,
 
         getTileData: (tile) =>
           fetchTileDataForLayer(

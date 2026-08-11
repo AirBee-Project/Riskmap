@@ -40,7 +40,7 @@ const heatmapColorScale = createHeatmapColorScale([0, 100]);
 const TILE_DETAIL_LEVELS = 6;
 
 /** 色はキャッシュに焼き込まれるので、配色を変えたら上げて古いタイルを捨てる */
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 6;
 
 export function tileOutputZoom(tileZ: number, maxZoom: number): number {
   return Math.min(maxZoom, tileZ + TILE_DETAIL_LEVELS);
@@ -50,8 +50,23 @@ export type MergedQuery = {
   query: QueryNode;
   valueType: TableDataType | undefined;
   maxZoom: number;
+  bufferF: number;
   key: string;
 };
+
+/**
+ * 1本の柱に積まれるセル数をクエリとズームから計算
+ */
+export function stackDepth(
+  bufferF: number,
+  maxZoom: number,
+  outputZoom: number,
+): number {
+  return Math.max(
+    1,
+    Math.round((2 * bufferF + 1) / 2 ** (maxZoom - outputZoom)),
+  );
+}
 
 function fingerprint(text: string): string {
   let hash = 5381;
@@ -68,6 +83,7 @@ export function createMergedQuery(layers: Layer[]): MergedQuery | null {
     query,
     valueType: mergedValueType(layers),
     maxZoom: Math.max(...layers.map((l) => l.table.max_zoom_level)),
+    bufferF: Math.max(...layers.map((l) => l.buffer.f)),
     key: fingerprint(JSON.stringify(query)),
   };
 }
@@ -132,6 +148,7 @@ async function processCellsWithWorker(
   response: GetDataResponse,
   dataType: TableDataType | undefined,
   maxZoom: number,
+  depth: number,
   workerPool: Worker[],
   signal?: AbortSignal,
 ): Promise<{ geometries: VoxelGeometry[]; payload: CachedTilePayload }> {
@@ -181,6 +198,7 @@ async function processCellsWithWorker(
         dictionary: response.dictionary,
         defaultColor: KASANE_COLOR,
         maxZoom,
+        stackDepth: depth,
       },
     };
     worker.postMessage(msg);
@@ -235,6 +253,7 @@ async function fetchAndProcessTileData(
     response,
     merged.valueType,
     merged.maxZoom,
+    stackDepth(merged.bufferF, merged.maxZoom, outputZoom),
     workerPool,
     signal,
   );
