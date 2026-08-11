@@ -27,6 +27,8 @@ export type Layer = {
   enumScale: EnumColorScale;
 };
 
+export const DEFAULT_BUFFER: BufferConfig = { x: 5, y: 5, f: 50 };
+
 export const COLOR_SCALE_MIN = 0;
 export const COLOR_SCALE_MAX = 100;
 
@@ -52,7 +54,7 @@ export function createLayer(table: TableRef): Layer {
   return {
     id: crypto.randomUUID(),
     table,
-    buffer: { x: 0, y: 0, f: 0 },
+    buffer: { ...DEFAULT_BUFFER },
     numericScale: {
       fn: "linear",
       min: COLOR_SCALE_MIN,
