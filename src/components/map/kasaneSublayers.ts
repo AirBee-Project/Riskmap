@@ -27,6 +27,7 @@ export function createScatterLayer(id: string, data: VoxelGeometry[]) {
     ],
     getRadius: cellRadius,
     radiusMinPixels: 1,
+    antialiasing: false,
     radiusMaxPixels: 24,
     billboard: true,
     pickable: true,
