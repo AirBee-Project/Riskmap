@@ -9,8 +9,7 @@ import {
   fetchTileDataForLayer,
 } from "./kasaneTileData";
 
-/** 粗い1枚より細かい複数枚のほうがサーバーが速い */
-const QUERY_ZOOM_OFFSET = 1;
+const QUERY_ZOOM_OFFSET = 0;
 
 const Z_RANGE: [number, number] = [-50, 500];
 
@@ -61,7 +60,7 @@ export function useKasaneTileLayer() {
         zRange: Z_RANGE,
         tileSize: 256,
         maxCacheSize: 48,
-        maxRequests: 4,
+        maxRequests: 8,
 
         refinementStrategy: "best-available",
 
