@@ -17,6 +17,11 @@ const intTable: TableRef = {
   constraints: { type: "Int", min: 0, max: 100 },
 };
 
+const noBuffer = (table: TableRef): Layer => ({
+  ...createLayer(table),
+  buffer: { x: 0, y: 0, f: 0 },
+});
+
 const enumTable: TableRef = {
   database: "Buildings",
   name: "building_map",
@@ -28,7 +33,7 @@ const enumTable: TableRef = {
 
 describe("buildLayerQuery", () => {
   it("バッファ未設定の Int レイヤーは source だけを返す", () => {
-    expect(buildLayerQuery(createLayer(intTable))).toEqual({
+    expect(buildLayerQuery(noBuffer(intTable))).toEqual({
       type: "source",
       database: "Radio_waves",
       table: "EMS_Radio_waves",
@@ -52,7 +57,7 @@ describe("buildLayerQuery", () => {
   });
 
   it("Enum レイヤーは選択肢を Int へ写す mapValues で包む", () => {
-    const query = buildLayerQuery(createLayer(enumTable));
+    const query = buildLayerQuery(noBuffer(enumTable));
 
     expect(query.type).toBe("mapValues");
     expect(query.output_type).toBe("Int");
@@ -72,14 +77,14 @@ describe("buildMergedQuery", () => {
   });
 
   it("1レイヤーなら merge で包まない", () => {
-    expect(buildMergedQuery([createLayer(intTable)]).type).toBe("source");
+    expect(buildMergedQuery([noBuffer(intTable)]).type).toBe("source");
   });
 
   it("複数レイヤーを policy=max / default=0 で左畳み込みする", () => {
     const layers = [
-      createLayer(intTable),
-      createLayer(enumTable),
-      createLayer(intTable),
+      noBuffer(intTable),
+      noBuffer(enumTable),
+      noBuffer(intTable),
     ];
     const query = buildMergedQuery(layers);
 

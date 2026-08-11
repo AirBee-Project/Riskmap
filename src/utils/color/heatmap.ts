@@ -2,6 +2,11 @@ import type { RGBAColor } from "../../types/geometry/color";
 
 type ColorConverter = (value: number) => RGBAColor;
 
+/** 不透明度の下限。青を濃くしたければ上げる */
+const ALPHA_MIN = 100;
+/** 1より大きいほど中間色が薄くなり、重ねたとき赤が緑に埋もれにくい */
+const ALPHA_CURVE = 1;
+
 /**
  * valueに色を割り当てる関数の作成用関数
  */
@@ -65,8 +70,9 @@ export function createHeatmapColorScale(values: number[]): ColorConverter {
       b1 = c;
     }
 
-    // 不透明度はリスクに応じて 50 〜 255まで変化させる
-    const alpha = Math.round(50 + 205 * ratio);
+    const alpha = Math.round(
+      ALPHA_MIN + (255 - ALPHA_MIN) * ratio ** ALPHA_CURVE,
+    );
 
     return {
       r: Math.round((r1 + m) * 255),
