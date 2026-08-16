@@ -60,7 +60,7 @@ export function useKasaneTileLayer() {
         zRange: Z_RANGE,
         tileSize: 256,
         maxCacheSize: 48,
-        maxRequests: 8,
+        maxRequests: 20,
 
         refinementStrategy: "no-overlap",
         debounceTime: 200,
