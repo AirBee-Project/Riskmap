@@ -5,7 +5,6 @@ import {
   IconView360Number,
 } from "@tabler/icons-react";
 import { useState } from "react";
-import { clearAllCache } from "../../api/kasane/cache";
 import { useLayerStore } from "../../stores/layerStore";
 import { useMapStore } from "../../stores/mapStore";
 import { useSpatialIdGroupStore } from "../../stores/spatialIdGroupStores";
@@ -44,10 +43,7 @@ export default function DrawModeToolbar({
           <DrawModeButton
             icon={IconEraser}
             isActive={false}
-            onClick={async () => {
-              await clearAllCache();
-              useLayerStore.getState().incrementCacheRevision();
-            }}
+            onClick={() => useLayerStore.getState().incrementCacheRevision()}
           />
         </>
       )}

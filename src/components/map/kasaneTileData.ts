@@ -1,9 +1,4 @@
 import { executeQuery } from "../../api/kasane/api";
-import {
-  type CachedTilePayload,
-  getCachedTile,
-  saveTileToCache,
-} from "../../api/kasane/cache";
 import type {
   GetDataResponse,
   QueryNode,
@@ -27,7 +22,10 @@ import {
   type KasaneWorkerOutput,
   VOXEL_STRIDE,
 } from "../../workers/kasaneWorkerProtocol";
+
 import { KASANE_COLOR } from "./kasaneSublayers";
+
+type TilePayload = KasaneWorkerOutput["payload"];
 
 export const createWorker = () =>
   new Worker(new URL("../../workers/kasaneWorker.ts", import.meta.url), {
@@ -38,9 +36,6 @@ const heatmapColorScale = createHeatmapColorScale([0, 100]);
 
 /** 2^6=64分割で1セル約2px。これ以上細かくしても画面に出ない */
 const TILE_DETAIL_LEVELS = 6;
-
-/** 色はキャッシュに焼き込まれるので、配色を変えたら上げて古いタイルを捨てる */
-const CACHE_VERSION = 6;
 
 export function tileOutputZoom(tileZ: number, maxZoom: number): number {
   return Math.min(maxZoom, tileZ + TILE_DETAIL_LEVELS);
@@ -88,7 +83,7 @@ export function createMergedQuery(layers: Layer[]): MergedQuery | null {
   };
 }
 
-function unpackGeometries(payload: CachedTilePayload): VoxelGeometry[] {
+function unpackGeometries(payload: TilePayload): VoxelGeometry[] {
   const { buffer, voxelIds, count, valueRefs, dictionary } = payload;
   const result: VoxelGeometry[] = new Array(count);
   for (let i = 0; i < count; i++) {
@@ -151,11 +146,8 @@ async function processCellsWithWorker(
   depth: number,
   workerPool: Worker[],
   signal?: AbortSignal,
-): Promise<{ geometries: VoxelGeometry[]; payload: CachedTilePayload }> {
-  return new Promise<{
-    geometries: VoxelGeometry[];
-    payload: CachedTilePayload;
-  }>((resolve, reject) => {
+): Promise<VoxelGeometry[]> {
+  return new Promise<VoxelGeometry[]>((resolve, reject) => {
     if (signal?.aborted) {
       reject(new DOMException("Aborted", "AbortError"));
       return;
@@ -172,11 +164,7 @@ async function processCellsWithWorker(
     const onMessage = (e: MessageEvent<KasaneWorkerOutput>) => {
       if (e.data.jobId !== jobId) return;
       cleanup();
-      const payload = e.data.payload;
-      resolve({
-        geometries: unpackGeometries(payload),
-        payload,
-      });
+      resolve(unpackGeometries(e.data.payload));
     };
 
     const onAbort = () => {
@@ -225,19 +213,12 @@ function calculateRangeId(x: number, y: number, z: number): RangeId | null {
 }
 
 async function fetchAndProcessTileData(
-  cacheKey: string,
   merged: MergedQuery,
   rangeId: RangeId,
   outputZoom: number,
   workerPool: Worker[],
   signal?: AbortSignal,
 ): Promise<VoxelGeometry[]> {
-  const cachedPayload = await getCachedTile(cacheKey);
-
-  if (cachedPayload?.valueRefs) {
-    return unpackGeometries(cachedPayload);
-  }
-
   const response = await executeQuery(
     wrapZoomOut(merged.query, outputZoom),
     [rangeId],
@@ -249,7 +230,7 @@ async function fetchAndProcessTileData(
     return [];
   }
 
-  const result = await processCellsWithWorker(
+  return processCellsWithWorker(
     response,
     merged.valueType,
     merged.maxZoom,
@@ -257,10 +238,6 @@ async function fetchAndProcessTileData(
     workerPool,
     signal,
   );
-
-  void saveTileToCache(cacheKey, result.payload);
-
-  return result.geometries;
 }
 
 export async function fetchTileDataForLayer(
@@ -279,12 +256,10 @@ export async function fetchTileDataForLayer(
   }
 
   const outputZoom = tileOutputZoom(z, merged.maxZoom);
-  const cacheKey = `merged-v${CACHE_VERSION}-${merged.key}-${z}-${x}-${y}-o${outputZoom}`;
 
   incrementLoading();
   try {
     return await fetchAndProcessTileData(
-      cacheKey,
       merged,
       rangeId,
       outputZoom,

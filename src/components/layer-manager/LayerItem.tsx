@@ -6,7 +6,6 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import { useState } from "react";
-import { clearAllCache } from "../../api/kasane/cache";
 import {
   type BufferConfig,
   COLOR_SCALE_MAX,
@@ -76,10 +75,7 @@ export default function LayerItem({ layer }: LayerItemProps) {
   };
 
   // merge で1本にまとめているのでキャッシュも一括で捨てる
-  const handleClearCache = async () => {
-    await clearAllCache();
-    incrementCacheRevision();
-  };
+  const handleClearCache = () => incrementCacheRevision();
 
   return (
     <div className={styles.item}>
