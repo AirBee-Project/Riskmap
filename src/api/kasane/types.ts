@@ -43,18 +43,6 @@ export type ExecuteQueryRequest = {
   query: QueryNode;
 };
 
-const DataGroupSchema = z.object({
-  valueRef: z.number().int(),
-  spatialIds: z.array(z.any()),
-});
-export type DataGroup = z.infer<typeof DataGroupSchema>;
-
-export const GetDataResponseSchema = z.object({
-  dictionary: z.array(z.unknown()),
-  data: z.array(DataGroupSchema),
-});
-export type GetDataResponse = z.infer<typeof GetDataResponseSchema>;
-
 export const LoginResponseSchema = z.object({
   token: z.string(),
 });
