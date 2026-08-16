@@ -12,6 +12,8 @@ interface MapStore {
   ) => void;
   isAutoRotating: boolean;
   toggleAutoRotation: () => void;
+  geoidHeight: number;
+  setGeoidHeight: (geoidHeight: number) => void;
 }
 
 export const useMapStore = create<MapStore>((set) => ({
@@ -40,4 +42,8 @@ export const useMapStore = create<MapStore>((set) => ({
   isAutoRotating: false,
   toggleAutoRotation: () =>
     set((state) => ({ isAutoRotating: !state.isAutoRotating })),
+
+  // egm96の計算が完了するまでの初期値（日本付近の平均的なジオイド高を設定し、描画時のカクつきを防止）
+  geoidHeight: 31.0,
+  setGeoidHeight: (geoidHeight) => set({ geoidHeight }),
 }));

@@ -13,7 +13,21 @@ export default function MapContainer() {
   const viewState = useMapStore((state) => state.viewState);
   const setViewState = useMapStore((state) => state.setViewState);
   const isAutoRotating = useMapStore((state) => state.isAutoRotating);
+  const setGeoidHeight = useMapStore((state) => state.setGeoidHeight);
   const pickable = useSpatialIdGroupStore((state) => state.pickable);
+
+  // ジオイド高の動的更新
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      import("egm96-universal")
+        .then(({ meanSeaLevel }) => {
+          const height = meanSeaLevel(viewState.latitude, viewState.longitude);
+          setGeoidHeight(height);
+        })
+        .catch(console.error);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [viewState.latitude, viewState.longitude, setGeoidHeight]);
 
   // useRefを使用して再描画を防ぐ
   const hoveredVoxelIdRef = useRef<string | null>(null);
@@ -65,10 +79,12 @@ export default function MapContainer() {
     return () => cancelAnimationFrame(animationFrameId);
   }, [isAutoRotating, setViewState]);
 
+  const geoidHeight = useMapStore((state) => state.geoidHeight);
+
   const kasaneLayers = useKasaneTileLayer();
   const layers: LayersList = useMemo(
-    () => [createPlateauLayer(), ...kasaneLayers],
-    [kasaneLayers],
+    () => [createPlateauLayer(geoidHeight), ...kasaneLayers],
+    [kasaneLayers, geoidHeight],
   );
 
   return (

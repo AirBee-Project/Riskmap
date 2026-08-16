@@ -1,6 +1,8 @@
 import { Tile3DLayer } from "@deck.gl/geo-layers";
 import type { Tile3D, Tileset3D } from "@loaders.gl/tiles";
 
+import { Matrix4 } from "@math.gl/core";
+
 const PLATEAU_TILESET_URL =
   "https://api.plateauview.mlit.go.jp/datacatalog/3dtiles/all-bldg-lod1-latest/tileset.json";
 
@@ -44,13 +46,24 @@ function applyMatteGrey(gltf: Gltf | undefined): void {
   }
 }
 
-function prepareTile(tile: Tile3D): void {
-  const gltf = (tile.content as { gltf?: Gltf } | undefined)?.gltf;
+function prepareTile(tile: Tile3D, geoidHeight: number): void {
+  const content = tile.content as
+    | { gltf?: Gltf; modelMatrix?: number[] | Float32Array }
+    | undefined;
+  const gltf = content?.gltf;
   stripNonRenderAttributes(gltf);
   applyMatteGrey(gltf);
+
+  if (geoidHeight && content) {
+    // deck.glのScenegraphLayerはMETER_OFFSETSを使用し、content.modelMatrixを参照する
+    // METER_OFFSETS空間(Z-UP)で真下に下げるには、平行移動行列を「左から」掛ける必要がある
+    const originalMatrix = content.modelMatrix || new Matrix4().identity();
+    const translationMatrix = new Matrix4().translate([0, 0, -geoidHeight]);
+    content.modelMatrix = translationMatrix.multiplyRight(originalMatrix);
+  }
 }
 
-export function createPlateauLayer() {
+export function createPlateauLayer(geoidHeight: number) {
   return new Tile3DLayer({
     id: "plateau-buildings",
     data: PLATEAU_TILESET_URL,
@@ -58,7 +71,7 @@ export function createPlateauLayer() {
     onTilesetLoad: (tileset: Tileset3D) => {
       tileset.options.maximumMemoryUsage = TILE_MEMORY_MB;
     },
-    onTileLoad: prepareTile,
+    onTileLoad: (tile) => prepareTile(tile, geoidHeight),
     _subLayerProps: {
       scenegraph: { _lighting: "pbr" },
     },
