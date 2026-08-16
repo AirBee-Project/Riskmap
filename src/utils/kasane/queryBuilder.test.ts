@@ -40,18 +40,17 @@ describe("buildLayerQuery", () => {
     });
   });
 
-  it("バッファ半径のある軸だけ falloffLinear を積む", () => {
+  it("バッファ半径のある軸だけ falloff を積む", () => {
     const layer: Layer = {
       ...createLayer(intTable),
       buffer: { x: 3, y: 0, f: 2 },
     };
     const query = buildLayerQuery(layer);
-
-    expect(query.type).toBe("falloffLinearF");
+    expect(query.type).toBe("falloffF");
     expect(query.radius).toBe(2);
     expect(query.z).toBe(25);
     expect(query.policy).toBe("max");
-    expect(query.input.type).toBe("falloffLinearX");
+    expect(query.input.type).toBe("falloffX");
     expect(query.input.radius).toBe(3);
     expect(query.input.input.type).toBe("source");
   });

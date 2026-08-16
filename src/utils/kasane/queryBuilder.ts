@@ -33,7 +33,7 @@ function wrapBuffer(input: QueryNode, layer: Layer): QueryNode {
   let node = input;
   if (x > 0) {
     node = {
-      type: "falloffLinearX",
+      type: "falloffX",
       input: node,
       z,
       radius: x,
@@ -42,7 +42,7 @@ function wrapBuffer(input: QueryNode, layer: Layer): QueryNode {
   }
   if (y > 0) {
     node = {
-      type: "falloffLinearY",
+      type: "falloffY",
       input: node,
       z,
       radius: y,
@@ -51,7 +51,7 @@ function wrapBuffer(input: QueryNode, layer: Layer): QueryNode {
   }
   if (f > 0) {
     node = {
-      type: "falloffLinearF",
+      type: "falloffF",
       input: node,
       z,
       radius: f,
