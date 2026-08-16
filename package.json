@@ -22,7 +22,6 @@
     "@math.gl/core": "^4.1.0",
     "@tabler/icons-react": "^3.31.0",
     "deck.gl": "^9.1.11",
-    "dexie": "^4.4.4",
     "egm96-universal": "^1.1.1",
     "immer": "^11.1.4",
     "maplibre-gl": "^5.18.0",

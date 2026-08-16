@@ -2,12 +2,6 @@ import { kasaneFetch } from "./client";
 import {
   type DatabaseInfo,
   DatabaseListSchema,
-  type ExecuteQueryRequest,
-  type GetDataResponse,
-  GetDataResponseSchema,
-  type QueryNode,
-  type SpatialIdRequest,
-  type TableDataType,
   type TableInfo,
   TableListSchema,
   type TableRef,
@@ -42,22 +36,4 @@ export async function listAllTables(signal?: AbortSignal): Promise<TableRef[]> {
     }),
   );
   return perDb.flat();
-}
-
-export async function executeQuery(
-  query: QueryNode,
-  spatialIds: SpatialIdRequest[],
-  valueType?: TableDataType,
-  signal?: AbortSignal,
-): Promise<GetDataResponse> {
-  return kasaneFetch("/query?format=singleId", {
-    method: "POST",
-    body: {
-      spatial_ids: spatialIds,
-      query,
-      value_type: valueType ?? null,
-    } as ExecuteQueryRequest,
-    schema: GetDataResponseSchema,
-    signal,
-  });
 }

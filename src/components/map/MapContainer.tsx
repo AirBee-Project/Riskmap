@@ -6,6 +6,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useMapStore } from "../../stores/mapStore";
 import { useSpatialIdGroupStore } from "../../stores/spatialIdGroupStores";
 import { useKasaneTileLayer } from "./KasaneTileLayer";
+import { pickedVoxelInfo } from "./kasaneSublayers";
 import { createPlateauLayer } from "./plateauLayer";
 
 export default function MapContainer() {
@@ -95,20 +96,21 @@ export default function MapContainer() {
       useDevicePixels={false}
       style={{ width: "100vw", height: "100vh" }}
       layers={layers}
-      onHover={({ object }) => {
+      onHover={(info) => {
         if (!pickable) {
           hoveredVoxelIdRef.current = null;
           return;
         }
-        hoveredVoxelIdRef.current = object?.voxelId || null;
+        hoveredVoxelIdRef.current = pickedVoxelInfo(info)?.voxelId ?? null;
       }}
-      getTooltip={({ object }) => {
+      getTooltip={(info) => {
         if (!pickable) return null;
-        if (!object?.voxelId) return null;
-        if (object.value !== undefined) {
-          return `${object.voxelId} | ${object.value}`;
+        const picked = pickedVoxelInfo(info);
+        if (!picked) return null;
+        if (picked.value !== undefined) {
+          return `${picked.voxelId} | ${picked.value}`;
         }
-        return `${object.voxelId}`;
+        return `${picked.voxelId}`;
       }}
     >
       <MapGL mapStyle="https://basemaps.cartocdn.com/gl/positron-gl-style/style.json" />
