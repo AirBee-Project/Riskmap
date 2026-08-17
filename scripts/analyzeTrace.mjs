@@ -1,15 +1,32 @@
 #!/usr/bin/env node
 // `.trace/kasane-tiles.ndjson` (bun run dev:trace で蓄積) を読み、
-// ステージ別統計・未計測(gap)比率・同時実行数を集計してレポートする。
+// ステージ別統計・未計測(gap)比率を集計してレポートする。
 // `bun run trace:analyze` で実行する。
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TRACE_FILE = path.join(ROOT, ".trace", "kasane-tiles.ndjson");
-const SUMMARY_FILE = path.join(ROOT, ".trace", "kasane-summary.json");
+
+/** ステージid → 表示ラベル(日本語)。無いidはそのまま表示 */
+const STAGE_LABELS = {
+  auth: "認証(JWT)",
+  dispatch: "Workerへ送信",
+  worker_received: "Worker受信",
+  dns_lookup: "DNS解決",
+  tcp_connect: "TCP接続",
+  tls_handshake: "TLSハンドシェイク",
+  ttfb: "サーバ応答待ち(TTFB)",
+  fetch_ttfb: "fetch(TTFB、内訳なし)",
+  body_download: "ボディ受信",
+  json_parse: "JSONパース",
+  decode: "デコード(TypedArray変換)",
+  worker_posted: "Worker送信完了",
+  main_received: "メイン受信",
+  resolved: "Promise解決",
+};
 
 function round(n) {
   return Math.round(n * 100) / 100;
@@ -24,11 +41,11 @@ function summarizeSamples(samples) {
   const sorted = [...samples].sort((a, b) => a - b);
   const sum = sorted.reduce((s, v) => s + v, 0);
   return {
-    count: sorted.length,
-    meanMs: round(sum / sorted.length),
-    medianMs: round(percentile(sorted, 0.5)),
-    p95Ms: round(percentile(sorted, 0.95)),
-    maxMs: round(sorted[sorted.length - 1]),
+    件数: sorted.length,
+    "平均(ms)": round(sum / sorted.length),
+    "中央値(ms)": round(percentile(sorted, 0.5)),
+    "p95(ms)": round(percentile(sorted, 0.95)),
+    "最大(ms)": round(sorted[sorted.length - 1]),
   };
 }
 
@@ -63,148 +80,119 @@ function computeStageStats(records) {
       stageSamples.get(e.id).push(e.durationMs);
     }
   }
-  const stageStats = {};
+  const stageStats = new Map();
   for (const [id, samples] of stageSamples) {
-    stageStats[id] = summarizeSamples(samples);
+    stageStats.set(id, summarizeSamples(samples));
   }
   return stageStats;
 }
 
-/** タイル毎の未計測(gap)時間・比率 */
-function computePerTileGaps(records) {
-  return records.map((r) => {
-    const total = r.entries.find((e) => e.kind === "total")?.durationMs ?? 0;
-    const gap = r.entries
+/** 全レコード合計の未計測(gap)時間・比率 */
+function computeGapRatio(records) {
+  let totalSum = 0;
+  let gapSum = 0;
+  for (const r of records) {
+    totalSum += r.entries.find((e) => e.kind === "total")?.durationMs ?? 0;
+    gapSum += r.entries
       .filter((e) => e.kind === "gap")
       .reduce((s, e) => s + e.durationMs, 0);
-    return {
-      traceId: r.traceId,
-      tile: r.tile,
-      totalMs: total,
-      gapMs: round(gap),
-      gapRatioPercent: total > 0 ? round((gap / total) * 100) : 0,
-    };
-  });
+  }
+  return { totalSum, gapSum };
 }
 
-/** trigger〜paint の区間をスイープラインで数え、同時実行数の時間配分を求める */
-function computeConcurrency(records) {
+/** 各リクエストについて、trigger時点で他に何本in-flightだったか(同時実行数)を求める */
+function computeConcurrencyAtTrigger(records) {
   const t0 = Math.min(...records.map((r) => Date.parse(r.triggerAt)));
   const intervals = records.map((r) => {
     const start = Date.parse(r.triggerAt) - t0;
     const total = r.entries.find((e) => e.kind === "total")?.durationMs ?? 0;
-    return { start, end: start + total };
+    return { start, end: start + total, totalMs: total };
   });
-  const spanMs = Math.max(...intervals.map((i) => i.end), 0);
 
-  const events = [];
-  for (const iv of intervals) {
-    events.push([iv.start, 1]);
-    events.push([iv.end, -1]);
-  }
-  events.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-
-  let cur = 0;
-  let maxConcurrency = 0;
-  const timeAtLevel = {};
-  for (let i = 0; i < events.length; i++) {
-    const [t, delta] = events[i];
-    const next = events[i + 1];
-    cur += delta;
-    maxConcurrency = Math.max(maxConcurrency, cur);
-    if (next) timeAtLevel[cur] = (timeAtLevel[cur] || 0) + (next[0] - t);
-  }
-
-  return { spanMs, maxConcurrency, timeAtLevel };
+  return intervals.map((r) => {
+    let concurrentAtStart = 0;
+    for (const other of intervals) {
+      if (other === r) continue;
+      if (other.start <= r.start && other.end > r.start) concurrentAtStart++;
+    }
+    return { ...r, concurrentAtStart };
+  });
 }
 
-function analyze(records) {
-  const stageStats = computeStageStats(records);
-  const perTile = computePerTileGaps(records);
-  const totalSum = perTile.reduce((s, r) => s + r.totalMs, 0);
-  const gapSum = perTile.reduce((s, r) => s + r.gapMs, 0);
-  const { spanMs, maxConcurrency, timeAtLevel } = computeConcurrency(records);
-
-  return {
-    stageStats,
-    perTile,
-    totalSum,
-    gapSum,
-    maxConcurrency,
-    timeAtLevel,
-    spanMs,
-  };
+function pearsonCorrelation(xs, ys) {
+  const n = xs.length;
+  const meanX = xs.reduce((a, b) => a + b, 0) / n;
+  const meanY = ys.reduce((a, b) => a + b, 0) / n;
+  let num = 0;
+  let denX = 0;
+  let denY = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = xs[i] - meanX;
+    const dy = ys[i] - meanY;
+    num += dx * dy;
+    denX += dx * dx;
+    denY += dy * dy;
+  }
+  const den = Math.sqrt(denX * denY);
+  return den === 0 ? 0 : num / den;
 }
 
-function printReport(records, result) {
-  const {
-    stageStats,
-    perTile,
-    totalSum,
-    gapSum,
-    maxConcurrency,
-    timeAtLevel,
-    spanMs,
-  } = result;
+/**
+ * 「後発のリクエストほど遅い」= 輻輳(同時実行数の多さ)による遅延かどうかを見る。
+ * trigger時点の同時実行数が多いリクエストほど自身の応答時間(total)が長いか。
+ */
+function printCongestionReport(records) {
+  const withConcurrency = computeConcurrencyAtTrigger(records);
 
+  const r = pearsonCorrelation(
+    withConcurrency.map((x) => x.concurrentAtStart),
+    withConcurrency.map((x) => x.totalMs),
+  );
+  console.log("--- 輻輳の兆候(同時実行数 vs 応答時間) ---");
   console.log(
-    `\n=== Kasane タイルトレース集計 (${records.length}件, 観測時間 ${round(spanMs / 1000)}秒) ===\n`,
+    `相関係数(Pearson): ${round(r)}  ` +
+      "(0.3以上で正の相関=同時実行数が多いほど遅い傾向、0付近なら無関係)",
   );
 
-  console.log("--- ステージ別統計 (ms) ---");
-  const stageRows = Object.entries(stageStats)
-    .sort((a, b) => b[1].meanMs - a[1].meanMs)
-    .map(([id, s]) => ({ id, ...s }));
-  console.table(stageRows);
-
-  console.log("--- 未計測区間(gap)の割合 ---");
-  console.log(
-    `全体: ${round(totalSum / 1000)}秒中 ${round(gapSum / 1000)}秒 (${round((gapSum / totalSum) * 100)}%) がどのステージにも属さない時間`,
-  );
-
-  const slowest = [...perTile]
-    .sort((a, b) => b.totalMs - a.totalMs)
-    .slice(0, 10);
-  console.log("\n--- 遅いタイル上位10件 ---");
-  console.table(
-    slowest.map((r) => ({
-      tile: `${r.tile.z}/${r.tile.x}/${r.tile.y}`,
-      totalMs: r.totalMs,
-      gapMs: r.gapMs,
-      gapRatio: `${r.gapRatioPercent}%`,
-    })),
-  );
-
-  console.log("\n--- 同時実行数 (trigger〜paint が重なっていた本数) ---");
-  console.log(`最大同時in-flight数: ${maxConcurrency}`);
-  const levelRows = Object.keys(timeAtLevel)
-    .map(Number)
+  const byLevel = new Map();
+  for (const rec of withConcurrency) {
+    if (!byLevel.has(rec.concurrentAtStart)) {
+      byLevel.set(rec.concurrentAtStart, []);
+    }
+    byLevel.get(rec.concurrentAtStart).push(rec.totalMs);
+  }
+  const levelRows = [...byLevel.keys()]
     .sort((a, b) => a - b)
-    .map((level) => ({
-      concurrency: level,
-      sharePercent: round((timeAtLevel[level] / spanMs) * 100),
-    }));
+    .map((level) => {
+      const vals = [...byLevel.get(level)].sort((a, b) => a - b);
+      return {
+        trigger時点の同時実行数: level,
+        件数: vals.length,
+        "平均(ms)": round(vals.reduce((s, v) => s + v, 0) / vals.length),
+        "中央値(ms)": round(vals[Math.floor(vals.length / 2)]),
+      };
+    });
   console.table(levelRows);
 }
 
-const records = loadRecords();
-const result = analyze(records);
-printReport(records, result);
+function printReport(records) {
+  console.log(`\n=== Kasane タイルトレース集計 (${records.length}件) ===\n`);
 
-const summary = {
-  generatedAt: new Date().toISOString(),
-  recordCount: records.length,
-  spanMs: result.spanMs,
-  stageStats: result.stageStats,
-  maxConcurrency: result.maxConcurrency,
-  timeAtConcurrencyLevelMs: result.timeAtLevel,
-  gapTotalMs: round(result.gapSum),
-  gapRatioPercent: round((result.gapSum / result.totalSum) * 100),
-  slowestTiles: [...result.perTile]
-    .sort((a, b) => b.totalMs - a.totalMs)
-    .slice(0, 20),
-};
-writeFileSync(SUMMARY_FILE, JSON.stringify(summary, null, 2));
-console.log(
-  `\n詳細は ${path.relative(ROOT, SUMMARY_FILE)} にも書き出しました。`,
-);
+  console.log("--- ステージ別統計 ---");
+  const stageStats = computeStageStats(records);
+  const stageRows = [...stageStats.entries()]
+    .sort((a, b) => b[1]["平均(ms)"] - a[1]["平均(ms)"])
+    .map(([id, s]) => ({ ステージ: STAGE_LABELS[id] ?? id, ...s }));
+  console.table(stageRows);
+
+  const { totalSum, gapSum } = computeGapRatio(records);
+  console.log("--- 未計測区間(gap)の割合 ---");
+  console.log(
+    `全体: ${round(totalSum / 1000)}秒中 ${round(gapSum / 1000)}秒 (${round((gapSum / totalSum) * 100)}%) がどのステージにも属さない時間\n`,
+  );
+
+  printCongestionReport(records);
+}
+
+const records = loadRecords();
+printReport(records);

@@ -242,49 +242,9 @@ function buildTimeline(
   return entries;
 }
 
-/** Console 表示用のラベル。ファイル出力(machine-readable)には使わない */
-const DISPLAY_LABELS: Record<string, string> = {
-  auth: "auth (JWTキャッシュ確認/取得)",
-  dispatch: "dispatch (main→worker)",
-  worker_received: "worker received",
-  dns_lookup: "DNS lookup",
-  tcp_connect: "TCP connect",
-  tls_handshake: "TLS handshake",
-  ttfb: "サーバ応答待ち (TTFB)",
-  fetch_ttfb: "fetch (TTFB, ネットワーク+サーバ応答)",
-  body_download: "body download",
-  json_parse: "JSON.parse",
-  decode: "decode (JSON→TypedArray)",
-  worker_posted: "worker posted",
-  main_received: "main受信",
-  resolved: "resolved",
-  gap: "(未計測区間)",
-  total: "── total (trigger → paint)",
-};
-
-function logToConsole(
-  traceId: string,
-  tileIndex: TileIndex,
-  entries: TimelineEntry[],
-): void {
-  const total = entries.find((e) => e.kind === "total");
-  const rows = entries.map((e) => ({
-    stage: (e.group ? "  ↳ " : "") + (DISPLAY_LABELS[e.id] ?? e.id),
-    ms: e.durationMs,
-  }));
-
-  console.groupCollapsed(
-    `kasane tile ${tileIndex.z}/${tileIndex.x}/${tileIndex.y}  trace=${traceId}  ${total?.durationMs ?? "?"}ms`,
-  );
-  console.table(rows);
-  console.groupEnd();
-}
-
 function processTileTrace(trace: PendingTrace, paint: number): void {
   const { traceId, tileIndex, trigger, segments } = trace;
   const entries = buildTimeline(trigger, segments, paint);
-
-  logToConsole(traceId, tileIndex, entries);
 
   dumpTraceRecord({
     traceId,
@@ -292,10 +252,9 @@ function processTileTrace(trace: PendingTrace, paint: number): void {
     triggerAt: new Date(trigger).toISOString(),
     entries,
   });
-  recordStageSamples(entries);
 }
 
-// --- ファイル出力（開発サーバーの /__kasane-trace* ミドルウェアへPOSTするだけ。
+// --- ファイル出力（開発サーバーの /__kasane-trace ミドルウェアへPOSTするだけ。
 //     dev サーバーが動いていなければ fetch が失敗するので黙って無視する） ---
 
 type TraceRecord = {
@@ -310,66 +269,6 @@ function dumpTraceRecord(record: TraceRecord): void {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(record),
-    keepalive: true,
-  }).catch(() => {});
-}
-
-const STATS_FLUSH_INTERVAL = 10;
-const stageSamples = new Map<string, number[]>();
-let tilesSinceStatsFlush = 0;
-
-function recordStageSamples(entries: TimelineEntry[]): void {
-  for (const entry of entries) {
-    if (entry.kind !== "segment" && entry.kind !== "mark") continue;
-    let samples = stageSamples.get(entry.id);
-    if (!samples) {
-      samples = [];
-      stageSamples.set(entry.id, samples);
-    }
-    samples.push(entry.durationMs);
-    if (samples.length > 1000) samples.shift(); // メモリリーク防止のため最大保持数を制限
-  }
-
-  tilesSinceStatsFlush++;
-  if (tilesSinceStatsFlush >= STATS_FLUSH_INTERVAL) {
-    tilesSinceStatsFlush = 0;
-    dumpStats();
-  }
-}
-
-function percentile(sortedAsc: number[], p: number): number {
-  const idx = Math.min(sortedAsc.length - 1, Math.floor(sortedAsc.length * p));
-  return sortedAsc[idx];
-}
-
-/** id ごとの count/mean/median/p95/max を .trace/kasane-stats.json に書き出す */
-function dumpStats(): void {
-  const stats: Record<
-    string,
-    {
-      count: number;
-      meanMs: number;
-      medianMs: number;
-      p95Ms: number;
-      maxMs: number;
-    }
-  > = {};
-
-  for (const [id, samples] of stageSamples) {
-    const sorted = [...samples].sort((a, b) => a - b);
-    stats[id] = {
-      count: sorted.length,
-      meanMs: round(sorted.reduce((sum, v) => sum + v, 0) / sorted.length),
-      medianMs: round(percentile(sorted, 0.5)),
-      p95Ms: round(percentile(sorted, 0.95)),
-      maxMs: round(sorted[sorted.length - 1]),
-    };
-  }
-
-  fetch("/__kasane-trace-stats", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(stats, null, 2),
     keepalive: true,
   }).catch(() => {});
 }
