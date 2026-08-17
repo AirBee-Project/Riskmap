@@ -1,20 +1,15 @@
 export type TileIndex = { x: number; y: number; z: number };
 
-/** 名前付きの区間。id は安定した機械可読キー（英語・スペース/記号なし）。
- *  start/end は epoch ms (epochNow() 基準)。
- *  始点と終点(trigger/paint)だけを固定し、途中の内訳はこの配列に積まれたものを
- *  そのまま時系列に並べて自動的に組み立てる。区間が増減・順番が変わっても
- *  集計側(buildTimeline)の変更は不要。 */
+/** 名前付きの区間。id は安定した機械可読キー。start/end は epochNow() 基準(ms) */
 export type Segment = {
   id: string;
   start: number;
   end: number;
-  /** DNS/TCP/TLS/TTFB のようにひとつの区間の内訳であることを示す任意のグループ名 */
+  /** DNS/TCP/TLS/TTFBなど、ひとつの区間の内訳であることを示すグループ名 */
   group?: string;
 };
 
-/** performance.timeOrigin はコンテキスト(メインスレッド/Worker)ごとに異なるが、
- *  UNIX epoch 基準の絶対値なので加算すれば両者を跨いで直接比較できる */
+/** performance.timeOrigin はコンテキスト毎に異なるが、epoch基準の絶対値なので加算すれば跨いで比較できる */
 export function epochNow(): number {
   return performance.timeOrigin + performance.now();
 }
@@ -60,12 +55,8 @@ function randomHex(byteLength: number): string {
 
 /**
  * Resource Timing API から fetch の DNS/TCP/TLS/TTFB 内訳を segments に積む。
- * 取得できた場合 true を返す（呼び出し側はこの場合、粒度の粗い "fetch_ttfb" 区間を別途積まない）。
- *
- * 同一 URL への並行リクエストと区別するため、自前で計測した [startBound, endBound]
- * （呼び出し元と同じコンテキストの performance.now() 基準）に収まるエントリだけを見る。
- * Worker はタイル毎に同じ URL (POST /query) へ複数同時 fetch し得るため完全な保証はできないベストエフォート。
- * cross-origin で Timing-Allow-Origin が無い場合は false を返す。
+ * 取れたら true を返す(呼び出し側はこの場合、粒度の粗い "fetch_ttfb" を別途積まない)。
+ * 同一URLへの並行リクエストとの識別はベストエフォート(詳細: docs/trace.md)。
  */
 export function pushNetworkSegments(
   segments: Segment[],
@@ -163,15 +154,7 @@ export function registerPendingPaint(
   pending.push({ traceId, tileIndex, trigger, segments });
 }
 
-/**
- * DeckGL の onAfterRender から呼ぶ。溜まっているタイルの paint 時刻を確定して出力する。
- *
- * onAfterRender は deck.gl が GPU に描画コマンドを発行した直後に呼ばれるコールバックで、
- * 「そのタイルを含むフレームが描画キューに載った時刻」を正確に示す（getTileData の Promise 解決
- * から Tileset2D.onTileLoad → TileLayer.setNeedsUpdate() まで同一マイクロタスク内で同期的に
- * つながっており、フレームの取りこぼしはない）。ただし GPU コマンド発行と実際の画面表示(ラスタライズ
- * 完了・合成)の間には非同期のズレがあり、そこまでは計測できていない点に注意。
- */
+/** DeckGL の onAfterRender から呼ぶ。溜まっているタイルの paint 時刻を確定して出力する(詳細: docs/trace.md) */
 export function flushPendingPaints(): void {
   if (pending.length === 0) return;
   const paint = epochNow();
@@ -196,11 +179,7 @@ export type TimelineEntry = {
   durationMs: number;
 };
 
-/**
- * 始点(boundStart)と終点(boundEnd)だけを固定し、間は渡された segments を時系列に並べて
- * 自動的に組み立てる。segments が増減・順番が変わってもここは変更不要。
- * segments 同士の隙間は kind:"gap" として自動的に埋める。
- */
+/** segments を時系列に並べ、隙間を kind:"gap" として自動的に埋める */
 function buildTimeline(
   boundStart: number,
   segments: Segment[],
@@ -254,8 +233,7 @@ function processTileTrace(trace: PendingTrace, paint: number): void {
   });
 }
 
-// --- ファイル出力（開発サーバーの /__kasane-trace ミドルウェアへPOSTするだけ。
-//     dev サーバーが動いていなければ fetch が失敗するので黙って無視する） ---
+// devサーバーの /__kasane-trace ミドルウェアへPOSTするだけ。動いていなければ黙って無視する
 
 type TraceRecord = {
   traceId: string;
