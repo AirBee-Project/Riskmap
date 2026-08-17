@@ -2,7 +2,7 @@ import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
-import { defineConfig, loadEnv, type Plugin } from "vite";
+import { defineConfig, type Plugin } from "vite";
 
 const TRACE_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -73,23 +73,11 @@ function kasaneTraceDumpPlugin(mode: string): Plugin {
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), "");
-  const kasaneTarget = env.VITE_KASANE_API_BASE_URL || "http://localhost:5173";
-
   return {
     // .env.trace のような専用ファイルを作らず、--mode trace からフラグを直接注入する
     define: {
       __KASANE_TRACE__: JSON.stringify(mode === "trace"),
     },
     plugins: [react(), kasaneTraceDumpPlugin(mode)],
-    server: {
-      proxy: {
-        "/kasane": {
-          target: kasaneTarget,
-          changeOrigin: true,
-          rewrite: (path: string) => path.replace(/^\/kasane/, ""),
-        },
-      },
-    },
   };
 });
