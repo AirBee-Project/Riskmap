@@ -18,12 +18,18 @@ function toEpoch(perfNowRelative: number): number {
   return performance.timeOrigin + perfNowRelative;
 }
 
-/** fn の実行時間を計測して segments に積む。fn の中身が変わっても呼び出し側は変更不要 */
+/** `bun run dev:trace`のときだけ true。`bun run dev` や本番では false */
+function isTraceEnabled(): boolean {
+  return import.meta.env.DEV && __KASANE_TRACE__;
+}
+
+/** fn の実行時間を計測して segments に積む。無効時は計測せず fn をそのまま実行する */
 export async function traced<T>(
   segments: Segment[],
   id: string,
   fn: () => Promise<T> | T,
 ): Promise<T> {
+  if (!isTraceEnabled()) return await fn();
   const start = epochNow();
   try {
     return await fn();
@@ -34,6 +40,7 @@ export async function traced<T>(
 
 /** 一瞬のタイミングを記録するマーカー（区間ではなく点）。前後の未計測区間を分けるために使う */
 export function mark(segments: Segment[], id: string): void {
+  if (!isTraceEnabled()) return;
   const t = epochNow();
   segments.push({ id, start: t, end: t });
 }
@@ -64,6 +71,7 @@ export function pushNetworkSegments(
   startBound: number,
   endBound: number,
 ): boolean {
+  if (!isTraceEnabled()) return false;
   const entries = performance
     .getEntriesByType("resource")
     .filter(
@@ -134,11 +142,6 @@ type PendingTrace = {
 };
 
 const pending: PendingTrace[] = [];
-
-/** `bun run dev:trace` (`vite --mode trace`) のときだけ true。既定の `bun run dev` では false */
-function isTraceEnabled(): boolean {
-  return import.meta.env.DEV && __KASANE_TRACE__;
-}
 
 /**
  * fetch/decode 完了時点で呼ぶ。paint 時刻はまだ確定していないので、
