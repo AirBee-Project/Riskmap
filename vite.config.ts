@@ -22,12 +22,7 @@ function readBody(req: import("node:http").IncomingMessage): Promise<string> {
 }
 
 /**
- * `--mode trace` (= `bun run dev:trace` または `bun run dev -- --mode trace`) の
- * ときだけ有効化する。既定の `bun run dev` では一切動かない(ファイルも作らない)。
- * 有効時は devサーバー起動中、タイル毎のトレース結果(NDJSON)とステージ別統計を
- * 自動的に .trace/ に出力する。ブラウザ側 (src/tracing/tileTrace.ts) からのPOSTを
- * 受けて書き込むだけ。本番ビルドにはこのプラグインは含まれない(ビルド成果物に
- * vite.config.ts は同梱されない)。
+ * `bun run dev:trace`時のみ動作。ブラウザからのトレースPOSTを受け、.trace/ に出力する開発用プラグイン
  */
 function kasaneTraceDumpPlugin(mode: string): Plugin {
   return {
@@ -74,7 +69,6 @@ function kasaneTraceDumpPlugin(mode: string): Plugin {
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   return {
-    // .env.trace のような専用ファイルを作らず、--mode trace からフラグを直接注入する
     define: {
       __KASANE_TRACE__: JSON.stringify(mode === "trace"),
     },
