@@ -1,9 +1,12 @@
+import { epochNow, type Segment } from "../tracing/tileTrace";
 import type {
   KasaneWorkerInput,
   KasaneWorkerOutput,
   TileBinary,
   TileJobRequest,
 } from "./kasaneWorkerProtocol";
+
+export type TileJobResult = { tile: TileBinary; segments: Segment[] };
 
 export class KasaneHttpError extends Error {
   readonly status: number;
@@ -21,11 +24,12 @@ type WorkerSlot = {
 };
 
 type PendingJob = {
-  resolve: (tile: TileBinary) => void;
+  resolve: (result: TileJobResult) => void;
   reject: (error: Error) => void;
   worker: WorkerSlot;
   onAbort?: () => void;
   signal?: AbortSignal;
+  dispatchSegment: Segment;
 };
 
 function createWorker(): Worker {
@@ -53,13 +57,21 @@ export class KasaneWorkerPool {
   }
 
   private handleMessage(msg: KasaneWorkerOutput) {
+    const mainReceived = epochNow();
     const job = this.jobs.get(msg.jobId);
     if (!job) return;
     this.finish(msg.jobId, job);
 
     switch (msg.type) {
       case "TILE_RESULT":
-        job.resolve(msg.payload);
+        job.resolve({
+          tile: msg.payload,
+          segments: [
+            job.dispatchSegment,
+            ...msg.segments,
+            { id: "main_received", start: mainReceived, end: mainReceived },
+          ],
+        });
         break;
       case "TILE_ABORTED":
         job.reject(new DOMException("Aborted", "AbortError"));
@@ -90,8 +102,8 @@ export class KasaneWorkerPool {
     return best;
   }
 
-  run(payload: TileJobRequest, signal?: AbortSignal): Promise<TileBinary> {
-    return new Promise<TileBinary>((resolve, reject) => {
+  run(payload: TileJobRequest, signal?: AbortSignal): Promise<TileJobResult> {
+    return new Promise<TileJobResult>((resolve, reject) => {
       if (signal?.aborted) {
         reject(new DOMException("Aborted", "AbortError"));
         return;
@@ -101,7 +113,18 @@ export class KasaneWorkerPool {
       const slot = this.leastLoadedSlot();
       slot.load++;
 
-      const job: PendingJob = { resolve, reject, worker: slot, signal };
+      const dispatchAt = epochNow();
+      const job: PendingJob = {
+        resolve,
+        reject,
+        worker: slot,
+        signal,
+        dispatchSegment: {
+          id: "dispatch",
+          start: dispatchAt,
+          end: dispatchAt,
+        },
+      };
 
       if (signal) {
         job.onAbort = () => {

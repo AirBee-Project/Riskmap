@@ -8,6 +8,14 @@ import type {
 } from "../../api/kasane/types";
 import type { Layer } from "../../stores/layerStore";
 import {
+  epochNow,
+  generateTraceparent,
+  mark,
+  registerPendingPaint,
+  type Segment,
+  traced,
+} from "../../tracing/tileTrace";
+import {
   f_min,
   fxy_max,
 } from "../../types/geometry/spatioTemporalId/spatialId";
@@ -116,6 +124,7 @@ function buildJobRequest(
   rangeId: RangeId,
   outputZoom: number,
   token: string,
+  traceparent: string,
 ): TileJobRequest {
   const body: ExecuteQueryRequest = {
     spatial_ids: [rangeId],
@@ -130,31 +139,38 @@ function buildJobRequest(
     heatmapDomain: heatmapDomainFor(merged.valueType),
     defaultColor: KASANE_COLOR,
     stackDepth: stackDepth(merged.bufferF, merged.maxZoom, outputZoom),
+    traceparent,
   };
 }
+
+type TimedTileResult = { tile: TileBinary; segments: Segment[] };
 
 /** 401 のときだけトークンを取り直して1回再送する */
 async function requestTile(
   merged: MergedQuery,
   rangeId: RangeId,
   outputZoom: number,
+  traceparent: string,
   signal?: AbortSignal,
-): Promise<TileBinary> {
+): Promise<TimedTileResult> {
   const pool = getKasaneWorkerPool();
-  const token = await ensureToken();
 
-  try {
-    return await pool.run(
-      buildJobRequest(merged, rangeId, outputZoom, token),
+  async function runWithFreshToken(): Promise<TimedTileResult> {
+    const segments: Segment[] = [];
+    const token = await traced(segments, "auth", () => ensureToken());
+    const result = await pool.run(
+      buildJobRequest(merged, rangeId, outputZoom, token, traceparent),
       signal,
     );
+    return { tile: result.tile, segments: [...segments, ...result.segments] };
+  }
+
+  try {
+    return await runWithFreshToken();
   } catch (e) {
     if (!(e instanceof KasaneHttpError) || e.status !== 401) throw e;
     clearToken();
-    return pool.run(
-      buildJobRequest(merged, rangeId, outputZoom, await ensureToken()),
-      signal,
-    );
+    return runWithFreshToken();
   }
 }
 
@@ -171,14 +187,21 @@ export async function fetchTileDataForLayer(
     return EMPTY_TILE;
   }
 
+  const trigger = epochNow();
+  const { traceparent, traceId } = generateTraceparent();
+
   incrementLoading();
   try {
-    return await requestTile(
+    const { tile: result, segments } = await requestTile(
       merged,
       rangeId,
       tileOutputZoom(z, merged.maxZoom),
+      traceparent,
       tile.signal,
     );
+    mark(segments, "resolved");
+    registerPendingPaint(traceId, { x, y, z }, trigger, segments);
+    return result;
   } catch (e) {
     if ((e as Error).name === "AbortError") {
       throw e;

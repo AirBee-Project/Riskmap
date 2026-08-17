@@ -10,3 +10,6 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+/** `bun run dev:trace` (vite --mode trace) のときだけ true。vite.config.ts の define で注入される */
+declare const __KASANE_TRACE__: boolean;

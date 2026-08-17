@@ -23,3 +23,9 @@ dist-ssr
 *.sln
 *.sw?
 agent/
+
+# kasaneタイルトレースのダンプ(開発サーバー起動時に自動生成)
+.trace/
+
+# TypeScript incremental build cache
+*.tsbuildinfo
