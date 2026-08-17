@@ -16,14 +16,10 @@ import { buildTileBinary, type RawResponse } from "./tileBinary";
 /**
  * タイル1枚の fetch → JSON.parse → ジオメトリ計算 を Worker 内で完結させ、
  * 結果だけを Transferable で返す。メインスレッドは巨大な JSON を触らない。
- *
- * トレース計測: 新しいステップを追加する場合、計測したければ
- * `await traced(segments, "step_id", () => ...)` で包む(id は機械可読な英語キー)。
- * 包まなくても壊れない（tileTrace 側で "gap" として自動的に吸収される）。
+ * トレース計測の追加方法は docs/trace.md 参照。
  */
 
-// パン中は同一URLへの同時fetchが多いため、Resource Timing のバッファが
-// すぐ溢れて古いエントリが消えないよう広めに確保しておく
+// パン中は同一URLへの同時fetchが多く、Resource Timingバッファがすぐ溢れるため広めに確保
 performance.setResourceTimingBufferSize?.(300);
 
 const controllers = new Map<number, AbortController>();
