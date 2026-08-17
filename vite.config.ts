@@ -11,13 +11,17 @@ const TRACE_DIR = path.resolve(
 const TRACE_FILE = path.join(TRACE_DIR, "kasane-tiles.ndjson");
 const STATS_FILE = path.join(TRACE_DIR, "kasane-stats.json");
 
+let traceWriteQueue = Promise.resolve();
+let statsWriteQueue = Promise.resolve();
+
 function readBody(req: import("node:http").IncomingMessage): Promise<string> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let body = "";
     req.on("data", (chunk) => {
       body += chunk;
     });
     req.on("end", () => resolve(body));
+    req.on("error", reject);
   });
 }
 
@@ -42,7 +46,12 @@ function kasaneTraceDumpPlugin(mode: string): Plugin {
           return;
         }
         readBody(req)
-          .then((body) => appendFile(TRACE_FILE, `${body}\n`))
+          .then((body) => {
+            traceWriteQueue = traceWriteQueue
+              .then(() => appendFile(TRACE_FILE, `${body}\n`))
+              .catch(console.error);
+          })
+          .catch(console.error)
           .finally(() => {
             res.statusCode = 204;
             res.end();
@@ -56,7 +65,12 @@ function kasaneTraceDumpPlugin(mode: string): Plugin {
           return;
         }
         readBody(req)
-          .then((body) => writeFile(STATS_FILE, body))
+          .then((body) => {
+            statsWriteQueue = statsWriteQueue
+              .then(() => writeFile(STATS_FILE, body))
+              .catch(console.error);
+          })
+          .catch(console.error)
           .finally(() => {
             res.statusCode = 204;
             res.end();

@@ -327,6 +327,7 @@ function recordStageSamples(entries: TimelineEntry[]): void {
       stageSamples.set(entry.id, samples);
     }
     samples.push(entry.durationMs);
+    if (samples.length > 1000) samples.shift(); // メモリリーク防止のため最大保持数を制限
   }
 
   tilesSinceStatsFlush++;

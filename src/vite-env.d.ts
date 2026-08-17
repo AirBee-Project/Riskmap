@@ -11,5 +11,5 @@ interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
 
-/** `bun run dev:trace` (vite --mode trace) のときだけ trueとなる*/
+/** `bun run dev:trace`のときだけ trueとなる*/
 declare const __KASANE_TRACE__: boolean;

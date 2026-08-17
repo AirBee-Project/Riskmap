@@ -84,12 +84,10 @@ async function runTileJob(jobId: number, req: TileJobRequest) {
       });
     }
 
-    // res.json() だと body 読み取りと JSON.parse を分離計測できないため手動で分ける
-    const text = await traced(segments, "body_download", () => res.text());
     const json = await traced(
       segments,
       "json_parse",
-      () => JSON.parse(text) as RawResponse,
+      () => res.json() as Promise<RawResponse>,
     );
     const tile = await traced(segments, "decode", () =>
       buildTileBinary(json, req),
