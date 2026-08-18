@@ -48,7 +48,7 @@ function captureTableLines(rows) {
 /** lastLabel の行の直前に、ヘッダ区切りと同じ罫線を挿し込んで表示する */
 function printTableWithBarAbove(rows, lastLabel) {
   const lines = captureTableLines(rows);
-  const rowIndex = rows.findIndex((r) => r["ステージ"] === lastLabel);
+  const rowIndex = rows.findIndex((r) => r.ステージ === lastLabel);
   if (rowIndex === -1) {
     console.log(lines.join("\n"));
     return;
