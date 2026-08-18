@@ -19,6 +19,7 @@
     "@deck.gl/geo-layers": "^9.1.11",
     "@deck.gl/layers": "^9.1.11",
     "@deck.gl/react": "^9.1.11",
+    "@loaders.gl/terrain": "4.3.4",
     "@math.gl/core": "^4.1.0",
     "@tabler/icons-react": "^3.31.0",
     "deck.gl": "^9.1.11",

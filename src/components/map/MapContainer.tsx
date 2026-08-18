@@ -5,6 +5,7 @@ import { Map as MapGL } from "react-map-gl/maplibre";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useMapStore } from "../../stores/mapStore";
 import { useSpatialIdGroupStore } from "../../stores/spatialIdGroupStores";
+import { createGsiTerrainLayer } from "./gsiTerrainLayer";
 import { useKasaneTileLayer } from "./KasaneTileLayer";
 import { pickedVoxelInfo } from "./kasaneSublayers";
 import { createPlateauLayer } from "./plateauLayer";
@@ -83,7 +84,11 @@ export default function MapContainer() {
 
   const kasaneLayers = useKasaneTileLayer();
   const layers: LayersList = useMemo(
-    () => [createPlateauLayer(geoidHeight), ...kasaneLayers],
+    () => [
+      createGsiTerrainLayer(),
+      createPlateauLayer(geoidHeight),
+      ...kasaneLayers,
+    ],
     [kasaneLayers, geoidHeight],
   );
 
