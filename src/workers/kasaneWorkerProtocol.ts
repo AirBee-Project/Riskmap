@@ -1,3 +1,4 @@
+import type { Segment } from "../tracing/tileTrace";
 import type { RGBAColor } from "../types/geometry/color";
 
 /** ScatterplotLayer の binary attributes にそのまま渡せる形 */
@@ -28,6 +29,8 @@ export type TileJobRequest = {
   heatmapDomain: [number, number] | null;
   defaultColor: RGBAColor;
   stackDepth: number;
+  /** W3C Trace Context。Kasane 側の分散トレースに連結するため fetch にそのまま付与する */
+  traceparent: string;
 };
 
 export type KasaneWorkerInput =
@@ -35,7 +38,13 @@ export type KasaneWorkerInput =
   | { type: "CANCEL"; jobId: number };
 
 export type KasaneWorkerOutput =
-  | { type: "TILE_RESULT"; jobId: number; payload: TileBinary }
+  | {
+      type: "TILE_RESULT";
+      jobId: number;
+      payload: TileBinary;
+      /** trigger→paint のトレース内訳。Worker 内で計測できた区間だけが積まれる */
+      segments: Segment[];
+    }
   | {
       type: "TILE_ERROR";
       jobId: number;
