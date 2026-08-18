@@ -28,13 +28,7 @@ export type RawResponse = {
   data?: { valueRef: number; spatialIds: RawSpatialId[] }[];
 };
 
-function getRange(
-  val: number | [number, number] | undefined,
-): [number, number] {
-  if (val === undefined) return [0, 0];
-  if (typeof val === "number") return [val, val];
-  return val.length > 1 ? [val[0], val[1]] : [val[0], val[0]];
-}
+const latCache = new Map<string, { maxLat: number; minLat: number }>();
 
 /** セルごとではなく値辞書の単位で配色する */
 function buildDictionaryColors(
@@ -64,9 +58,36 @@ export function buildTileBinary(
   let count = 0;
   for (const group of data) {
     for (const sid of group.spatialIds) {
-      const [fMin, fMax] = getRange(sid.f);
-      const [xMin, xMax] = getRange(sid.x);
-      const [yMin, yMax] = getRange(sid.y);
+      const fMin =
+        sid.f === undefined ? 0 : typeof sid.f === "number" ? sid.f : sid.f[0];
+      const fMax =
+        sid.f === undefined
+          ? 0
+          : typeof sid.f === "number"
+            ? sid.f
+            : sid.f.length > 1
+              ? sid.f[1]
+              : sid.f[0];
+      const xMin =
+        sid.x === undefined ? 0 : typeof sid.x === "number" ? sid.x : sid.x[0];
+      const xMax =
+        sid.x === undefined
+          ? 0
+          : typeof sid.x === "number"
+            ? sid.x
+            : sid.x.length > 1
+              ? sid.x[1]
+              : sid.x[0];
+      const yMin =
+        sid.y === undefined ? 0 : typeof sid.y === "number" ? sid.y : sid.y[0];
+      const yMax =
+        sid.y === undefined
+          ? 0
+          : typeof sid.y === "number"
+            ? sid.y
+            : sid.y.length > 1
+              ? sid.y[1]
+              : sid.y[0];
       count += (fMax - fMin + 1) * (xMax - xMin + 1) * (yMax - yMin + 1);
     }
   }
@@ -81,61 +102,119 @@ export function buildTileBinary(
   const valueRefs = new Uint32Array(count);
 
   const dictionaryColors = buildDictionaryColors(dictionary, req.heatmapDomain);
-  const latCache = new Map<number, { maxLat: number; minLat: number }>();
+  const colors32 = new Uint32Array(colors.buffer);
+
+  let latCacheHit = 0;
+  let latCacheMiss = 0;
 
   let i = 0;
   for (const group of data) {
     const cellColor = dictionaryColors[group.valueRef] ?? req.defaultColor;
     const alpha = correctedAlpha(cellColor.a, req.stackDepth);
 
+    const colorBuf = new Uint8Array([
+      cellColor.r,
+      cellColor.g,
+      cellColor.b,
+      alpha,
+    ]);
+    const color32 = new Uint32Array(colorBuf.buffer)[0];
+
     for (const sid of group.spatialIds) {
       const z = sid.z;
-      const [fMin, fMax] = getRange(sid.f);
-      const [xMin, xMax] = getRange(sid.x);
-      const [yMin, yMax] = getRange(sid.y);
+      const fMin =
+        sid.f === undefined ? 0 : typeof sid.f === "number" ? sid.f : sid.f[0];
+      const fMax =
+        sid.f === undefined
+          ? 0
+          : typeof sid.f === "number"
+            ? sid.f
+            : sid.f.length > 1
+              ? sid.f[1]
+              : sid.f[0];
+      const xMin =
+        sid.x === undefined ? 0 : typeof sid.x === "number" ? sid.x : sid.x[0];
+      const xMax =
+        sid.x === undefined
+          ? 0
+          : typeof sid.x === "number"
+            ? sid.x
+            : sid.x.length > 1
+              ? sid.x[1]
+              : sid.x[0];
+      const yMin =
+        sid.y === undefined ? 0 : typeof sid.y === "number" ? sid.y : sid.y[0];
+      const yMax =
+        sid.y === undefined
+          ? 0
+          : typeof sid.y === "number"
+            ? sid.y
+            : sid.y.length > 1
+              ? sid.y[1]
+              : sid.y[0];
+
       const n = 2 ** z;
+      const zScale = 33554432 / n;
+      const lonStep = 360 / n;
+      const fCount = fMax - fMin + 1;
 
       for (let y = yMin; y <= yMax; y++) {
-        let lats = latCache.get(y);
+        const cacheKey = `${z}-${y}`;
+        let lats = latCache.get(cacheKey);
         if (!lats) {
+          latCacheMiss++;
           const maxLat =
             (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
           const minLat =
             (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 1)) / n))) * 180) /
             Math.PI;
           lats = { maxLat, minLat };
-          latCache.set(y, lats);
+
+          if (latCache.size >= 50000) {
+            let deleteCount = 10000;
+            for (const key of latCache.keys()) {
+              latCache.delete(key);
+              deleteCount--;
+              if (deleteCount <= 0) break;
+            }
+          }
+          latCache.set(cacheKey, lats);
+        } else {
+          latCacheHit++;
         }
         const { maxLat, minLat } = lats;
         const radius = ((maxLat - minLat) * LAT_METERS) / 2;
 
         for (let x = xMin; x <= xMax; x++) {
-          const maxLon = -180 + (360 / n) * (x + 1);
+          const maxLon = -180 + lonStep * (x + 1);
+
+          zs.fill(z, i, i + fCount);
+          xs.fill(x, i, i + fCount);
+          ys.fill(y, i, i + fCount);
+          radii.fill(radius, i, i + fCount);
+          valueRefs.fill(group.valueRef, i, i + fCount);
+          colors32.fill(color32, i, i + fCount);
 
           for (let f = fMin; f <= fMax; f++) {
             const p = i * 3;
             positions[p] = maxLon;
             positions[p + 1] = maxLat;
-            positions[p + 2] = (33554432 / n) * f;
+            positions[p + 2] = zScale * f;
 
-            radii[i] = radius;
-
-            const c = i * 4;
-            colors[c] = cellColor.r;
-            colors[c + 1] = cellColor.g;
-            colors[c + 2] = cellColor.b;
-            colors[c + 3] = alpha;
-
-            zs[i] = z;
             fs[i] = f;
-            xs[i] = x;
-            ys[i] = y;
-            valueRefs[i] = group.valueRef;
             i++;
           }
         }
       }
     }
+  }
+
+  const totalLatAccess = latCacheHit + latCacheMiss;
+  if (totalLatAccess > 0) {
+    const hitRate = ((latCacheHit / totalLatAccess) * 100).toFixed(2);
+    console.log(
+      `[latCache] Hit: ${latCacheHit}, Miss: ${latCacheMiss}, Hit Rate: ${hitRate}%`,
+    );
   }
 
   return {
