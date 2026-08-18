@@ -33,7 +33,7 @@ const HEATMAP_DOMAIN: [number, number] = [0, 100];
 const TILE_DETAIL_LEVELS = 6;
 
 const QUERY_URL = new URL(
-  `${kasaneConfig.baseUrl}/query?format=singleId`,
+  `${kasaneConfig.baseUrl}/query?format=rangeId`,
   self.location.href,
 ).toString();
 
