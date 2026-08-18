@@ -32,6 +32,38 @@ const STAGE_LABELS = {
 };
 const STAGE_ORDER = Object.keys(STAGE_LABELS);
 
+/** console.table の出力行を配列で取り出す(列幅の計算はNode任せにする) */
+function captureTableLines(rows) {
+  const chunks = [];
+  const original = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (chunk) => {
+    chunks.push(chunk);
+    return true;
+  };
+  console.table(rows);
+  process.stdout.write = original;
+  return chunks.join("").split("\n").filter(Boolean);
+}
+
+/** lastLabel の行の直前に、ヘッダ区切りと同じ罫線を挿し込んで表示する */
+function printTableWithBarAbove(rows, lastLabel) {
+  const lines = captureTableLines(rows);
+  const rowIndex = rows.findIndex((r) => r["ステージ"] === lastLabel);
+  if (rowIndex === -1) {
+    console.log(lines.join("\n"));
+    return;
+  }
+  const headerSeparator = lines[2]; // ┌─┐ / ヘッダ行 / ├─┤ の3行目
+  const lineIndex = 3 + rowIndex; // 罫線を挿す位置
+  console.log(
+    [
+      ...lines.slice(0, lineIndex),
+      headerSeparator,
+      ...lines.slice(lineIndex),
+    ].join("\n"),
+  );
+}
+
 function round(n) {
   return Math.round(n * 100) / 100;
 }
@@ -185,7 +217,7 @@ function printReport(records) {
   const stageRows = [...stageStats.entries()]
     .sort((a, b) => STAGE_ORDER.indexOf(a[0]) - STAGE_ORDER.indexOf(b[0]))
     .map(([id, s]) => ({ ステージ: STAGE_LABELS[id] ?? id, ...s }));
-  console.table(stageRows);
+  printTableWithBarAbove(stageRows, STAGE_LABELS.total);
   console.log();
 
   printCongestionReport(records);

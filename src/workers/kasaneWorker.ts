@@ -1,5 +1,6 @@
 import {
   epochNow,
+  isTraceEnabled,
   mark,
   pushNetworkSegments,
   type Segment,
@@ -40,8 +41,9 @@ async function runTileJob(jobId: number, req: TileJobRequest) {
   mark(segments, "worker_received");
 
   try {
-    const fetchStartRaw = performance.now();
-    const fetchStart = epochNow();
+    const traceOn = isTraceEnabled();
+    const fetchStartRaw = traceOn ? performance.now() : 0;
+    const fetchStart = traceOn ? epochNow() : 0;
     const res = await fetch(req.url, {
       method: "POST",
       signal: controller.signal,
@@ -52,8 +54,8 @@ async function runTileJob(jobId: number, req: TileJobRequest) {
       },
       body: JSON.stringify(req.body),
     });
-    const responseReceivedRaw = performance.now();
-    const responseReceived = epochNow();
+    const responseReceivedRaw = traceOn ? performance.now() : 0;
+    const responseReceived = traceOn ? epochNow() : 0;
 
     if (!res.ok) {
       post({
@@ -65,19 +67,21 @@ async function runTileJob(jobId: number, req: TileJobRequest) {
       return;
     }
 
-    // DNS/TCP/TLS/TTFB の内訳が取れなければ、代わりに粒度の粗い1区間を積む
-    const gotNetworkDetail = pushNetworkSegments(
-      segments,
-      req.url,
-      fetchStartRaw,
-      responseReceivedRaw,
-    );
-    if (!gotNetworkDetail) {
-      segments.push({
-        id: "fetch_ttfb",
-        start: fetchStart,
-        end: responseReceived,
-      });
+    if (traceOn) {
+      // DNS/TCP/TLS/TTFB の内訳が取れなければ、代わりに粒度の粗い1区間を積む
+      const gotNetworkDetail = pushNetworkSegments(
+        segments,
+        req.url,
+        fetchStartRaw,
+        responseReceivedRaw,
+      );
+      if (!gotNetworkDetail) {
+        segments.push({
+          id: "fetch_ttfb",
+          start: fetchStart,
+          end: responseReceived,
+        });
+      }
     }
 
     // res.json() だと body 受信と JSON.parse を分離計測できないため手動で分ける

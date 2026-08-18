@@ -19,7 +19,7 @@ function toEpoch(perfNowRelative: number): number {
 }
 
 /** `bun run dev:trace`のときだけ true。`bun run dev` や本番では false */
-function isTraceEnabled(): boolean {
+export function isTraceEnabled(): boolean {
   return import.meta.env.DEV && __KASANE_TRACE__;
 }
 

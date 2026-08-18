@@ -49,30 +49,37 @@ const tile = await traced(segments, "decode", () => buildTileBinary(validated, r
 const segments: Segment[] = [];
 const token = await traced(segments, "auth", () => ensureToken());
 const result = await pool.run(buildJobRequest(...), signal);
-return { tile: result.tile, segments: [...segments, ...result.segments] };
+segments.push(...result.segments);
 ```
 
-`pool.run()`が返す`segments`(Worker側で計測された区間)と、自分で計測した区間を配列として単純に連結しているだけ。
+`pool.run()`が返す`segments`(Worker側で計測された区間)を、自分で計測した区間の配列に連結しているだけ。`segments`を関数スコープで1つ持ちまわせば、401リトライのように複数回試みる場合も失敗分の区間を消さずに積める。
 
 ### Worker → メインスレッドをまたぐ区間
 
 [kasaneWorkerPool.ts](../src/workers/kasaneWorkerPool.ts)の`run()`/`handleMessage()`が実例。`postMessage`送信直前に`dispatch`という一瞬のマーカーを`Segment`として持たせておき、Workerからの応答を受け取った直後に`main_received`マーカーを足して、Worker側の`segments`と結合している:
 
 ```ts
-// 送信側: postMessage 直前にマーカーを持たせておく
-const dispatchAt = epochNow();
-job.dispatchSegment = { id: "dispatch", start: dispatchAt, end: dispatchAt };
+// 送信側: postMessage 直前にマーカーを持たせておく(トレース無効時は作らない)
+if (isTraceEnabled()) {
+  const dispatchAt = epochNow();
+  job.dispatchSegment = { id: "dispatch", start: dispatchAt, end: dispatchAt };
+}
 slot.worker.postMessage(msg);
 
-// 受信側: Workerの segments と結合して呼び出し元に返す
-const mainReceived = epochNow();
-job.resolve({
-  tile: msg.payload,
-  segments: [job.dispatchSegment, ...msg.segments, { id: "main_received", start: mainReceived, end: mainReceived }],
-});
+// 受信側: Workerの segments と結合して呼び出し元に返す(こちらもトレース無効時はスキップ)
+let segments: Segment[] = [];
+if (isTraceEnabled()) {
+  const mainReceived = epochNow();
+  segments = [
+    ...(job.dispatchSegment ? [job.dispatchSegment] : []),
+    ...msg.segments,
+    { id: "main_received", start: mainReceived, end: mainReceived },
+  ];
+}
+job.resolve({ tile: msg.payload, segments });
 ```
 
-このパターンを踏襲すれば、新しく別のWorker境界をまたぐ処理を足すときも同じ形で計測できる。
+このパターンを踏襲すれば、新しく別のWorker境界をまたぐ処理を足すときも同じ形で計測できる。`isTraceEnabled()`は計測用オブジェクトを作る前にガードする(`traced`/`mark`のような内部ガードだけでは呼び出し側の`performance.now()`取得までは防げないため)。
 
 ## 補足事項
 

@@ -1,4 +1,4 @@
-import { epochNow, type Segment } from "../tracing/tileTrace";
+import { epochNow, isTraceEnabled, type Segment } from "../tracing/tileTrace";
 import type {
   KasaneWorkerInput,
   KasaneWorkerOutput,
@@ -29,7 +29,8 @@ type PendingJob = {
   worker: WorkerSlot;
   onAbort?: () => void;
   signal?: AbortSignal;
-  dispatchSegment: Segment;
+  /** トレース無効時は計測する意味がないので作らない */
+  dispatchSegment?: Segment;
 };
 
 function createWorker(): Worker {
@@ -57,22 +58,24 @@ export class KasaneWorkerPool {
   }
 
   private handleMessage(msg: KasaneWorkerOutput) {
-    const mainReceived = epochNow();
     const job = this.jobs.get(msg.jobId);
     if (!job) return;
     this.finish(msg.jobId, job);
 
     switch (msg.type) {
-      case "TILE_RESULT":
-        job.resolve({
-          tile: msg.payload,
-          segments: [
-            job.dispatchSegment,
+      case "TILE_RESULT": {
+        let segments: Segment[] = [];
+        if (isTraceEnabled()) {
+          const mainReceived = epochNow();
+          segments = [
+            ...(job.dispatchSegment ? [job.dispatchSegment] : []),
             ...msg.segments,
             { id: "main_received", start: mainReceived, end: mainReceived },
-          ],
-        });
+          ];
+        }
+        job.resolve({ tile: msg.payload, segments });
         break;
+      }
       case "TILE_ABORTED":
         job.reject(new DOMException("Aborted", "AbortError"));
         break;
@@ -113,17 +116,21 @@ export class KasaneWorkerPool {
       const slot = this.leastLoadedSlot();
       slot.load++;
 
-      const dispatchAt = epochNow();
+      let dispatchSegment: Segment | undefined;
+      if (isTraceEnabled()) {
+        const dispatchAt = epochNow();
+        dispatchSegment = {
+          id: "dispatch",
+          start: dispatchAt,
+          end: dispatchAt,
+        };
+      }
       const job: PendingJob = {
         resolve,
         reject,
         worker: slot,
         signal,
-        dispatchSegment: {
-          id: "dispatch",
-          start: dispatchAt,
-          end: dispatchAt,
-        },
+        dispatchSegment,
       };
 
       if (signal) {
