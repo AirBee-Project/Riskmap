@@ -32,7 +32,8 @@ export type TileJobRequest = {
 
 export type KasaneWorkerInput =
   | { type: "FETCH_TILE"; jobId: number; payload: TileJobRequest }
-  | { type: "CANCEL"; jobId: number };
+  | { type: "CANCEL"; jobId: number }
+  | { type: "RELEASE_BUFFERS"; buffers: ArrayBuffer[] };
 
 export type KasaneWorkerOutput =
   | { type: "TILE_RESULT"; jobId: number; payload: TileBinary }

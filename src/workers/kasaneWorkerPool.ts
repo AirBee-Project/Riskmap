@@ -15,6 +15,7 @@ export class KasaneHttpError extends Error {
 }
 
 type WorkerSlot = {
+  id: number;
   worker: Worker;
   /** 未完了のジョブ数 */
   load: number;
@@ -41,24 +42,30 @@ function createWorker(): Worker {
 export class KasaneWorkerPool {
   private readonly slots: WorkerSlot[];
   private readonly jobs = new Map<number, PendingJob>();
+  private readonly tileWorkers = new WeakMap<TileBinary, number>();
   private nextJobId = 1;
 
   constructor(size: number) {
-    this.slots = Array.from({ length: size }, () => {
-      const slot: WorkerSlot = { worker: createWorker(), load: 0 };
+    this.slots = Array.from({ length: size }, (_, i) => {
+      const slot: WorkerSlot = { id: i, worker: createWorker(), load: 0 };
       slot.worker.onmessage = (e: MessageEvent<KasaneWorkerOutput>) =>
-        this.handleMessage(e.data);
+        this.handleMessage(e.data, slot.id);
       return slot;
     });
   }
 
-  private handleMessage(msg: KasaneWorkerOutput) {
+  getWorkerIdForTile(tile: TileBinary): number | undefined {
+    return this.tileWorkers.get(tile);
+  }
+
+  private handleMessage(msg: KasaneWorkerOutput, workerId: number) {
     const job = this.jobs.get(msg.jobId);
     if (!job) return;
     this.finish(msg.jobId, job);
 
     switch (msg.type) {
       case "TILE_RESULT":
+        this.tileWorkers.set(msg.payload, workerId);
         job.resolve(msg.payload);
         break;
       case "TILE_ABORTED":
@@ -128,6 +135,19 @@ export class KasaneWorkerPool {
       slot.worker.terminate();
     }
     this.jobs.clear();
+  }
+
+  release(buffers: ArrayBuffer[], workerId?: number) {
+    if (buffers.length === 0) return;
+    const slot =
+      workerId !== undefined
+        ? this.slots.find((s) => s.id === workerId)
+        : this.leastLoadedSlot();
+
+    if (slot) {
+      const msg: KasaneWorkerInput = { type: "RELEASE_BUFFERS", buffers };
+      slot.worker.postMessage(msg, buffers);
+    }
   }
 }
 
