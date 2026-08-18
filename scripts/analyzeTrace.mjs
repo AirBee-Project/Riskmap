@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // `.trace/kasane-tiles.ndjson` (bun run dev:trace で蓄積) を読み、
-// ステージ別統計・未計測(gap)比率を集計してレポートする。
+// ステージ別統計(gap・合計を含む)を集計してレポートする。
 // `bun run trace:analyze` で実行する。
 
 import { existsSync, readFileSync } from "node:fs";
@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TRACE_FILE = path.join(ROOT, ".trace", "kasane-tiles.ndjson");
 
-/** ステージid → 表示ラベル(日本語)。無いidはそのまま表示 */
+/** ステージid → 表示ラベル(日本語)。キーの並び順=処理順として表示に使う。無いidはそのまま表示 */
 const STAGE_LABELS = {
   auth: "認証(JWT)",
   dispatch: "Workerへ送信",
@@ -26,7 +26,11 @@ const STAGE_LABELS = {
   worker_posted: "Worker送信完了",
   main_received: "メイン受信",
   resolved: "Promise解決",
+  paint_wait: "描画待ち(受信→paint)",
+  gap: "未計測区間(gap)",
+  total: "合計(trigger→paint)",
 };
+const STAGE_ORDER = Object.keys(STAGE_LABELS);
 
 function round(n) {
   return Math.round(n * 100) / 100;
@@ -70,34 +74,32 @@ function loadRecords() {
     .map((line) => JSON.parse(line));
 }
 
-/** ステージ(id)別統計。gap/total は対象外 */
+/**
+ * ステージ(id)別統計。実測時間を持つ segment に加え、gap(1タイルあたりの合計)と
+ * total(trigger→paint)も同じ表に含める(markは常に0なので除外)。
+ */
 function computeStageStats(records) {
   const stageSamples = new Map();
+  const addSample = (id, ms) => {
+    if (!stageSamples.has(id)) stageSamples.set(id, []);
+    stageSamples.get(id).push(ms);
+  };
+
   for (const r of records) {
+    let gapSum = 0;
     for (const e of r.entries) {
-      if (e.kind !== "segment" && e.kind !== "mark") continue;
-      if (!stageSamples.has(e.id)) stageSamples.set(e.id, []);
-      stageSamples.get(e.id).push(e.durationMs);
+      if (e.kind === "segment") addSample(e.id, e.durationMs);
+      else if (e.kind === "gap") gapSum += e.durationMs;
+      else if (e.kind === "total") addSample("total", e.durationMs);
     }
+    addSample("gap", gapSum);
   }
+
   const stageStats = new Map();
   for (const [id, samples] of stageSamples) {
     stageStats.set(id, summarizeSamples(samples));
   }
   return stageStats;
-}
-
-/** 全レコード合計の未計測(gap)時間・比率 */
-function computeGapRatio(records) {
-  let totalSum = 0;
-  let gapSum = 0;
-  for (const r of records) {
-    totalSum += r.entries.find((e) => e.kind === "total")?.durationMs ?? 0;
-    gapSum += r.entries
-      .filter((e) => e.kind === "gap")
-      .reduce((s, e) => s + e.durationMs, 0);
-  }
-  return { totalSum, gapSum };
 }
 
 /** 各リクエストについて、trigger時点で他に何本in-flightだったか(同時実行数)を求める */
@@ -181,15 +183,10 @@ function printReport(records) {
   console.log("--- ステージ別統計 ---");
   const stageStats = computeStageStats(records);
   const stageRows = [...stageStats.entries()]
-    .sort((a, b) => b[1]["平均(ms)"] - a[1]["平均(ms)"])
+    .sort((a, b) => STAGE_ORDER.indexOf(a[0]) - STAGE_ORDER.indexOf(b[0]))
     .map(([id, s]) => ({ ステージ: STAGE_LABELS[id] ?? id, ...s }));
   console.table(stageRows);
-
-  const { totalSum, gapSum } = computeGapRatio(records);
-  console.log("--- 未計測区間(gap)の割合 ---");
-  console.log(
-    `全体: ${round(totalSum / 1000)}秒中 ${round(gapSum / 1000)}秒 (${round((gapSum / totalSum) * 100)}%) がどのステージにも属さない時間\n`,
-  );
+  console.log();
 
   printCongestionReport(records);
 }

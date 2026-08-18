@@ -213,12 +213,13 @@ function buildTimeline(
     if (seg.start > cursor + 0.05) {
       push("gap", "gap", cursor, seg.start);
     }
-    push(seg.id, seg.group ? "segment" : "mark", seg.start, seg.end, seg.group);
+    // 継続時間が実質0なら mark(瞬間)、それ以外は segment(traced実測)として扱う
+    const kind = seg.end - seg.start > 0.05 ? "segment" : "mark";
+    push(seg.id, kind, seg.start, seg.end, seg.group);
     cursor = Math.max(cursor, seg.end);
   }
-  if (boundEnd > cursor + 0.05) {
-    push("gap", "gap", cursor, boundEnd);
-  }
+  // 最後の計測点(resolved)から paint までは常に意味のある区間なので、gapではなく明示的に名前を付ける
+  push("paint_wait", "segment", cursor, boundEnd);
   push("total", "total", boundStart, boundEnd);
 
   return entries;

@@ -80,6 +80,8 @@ job.resolve({
 
 `paint`は deck.gl の `onAfterRender`(GPUに描画コマンドを発行した直後のコールバック)で確定する。`getTileData`のPromise解決から`Tileset2D.onTileLoad → TileLayer.setNeedsUpdate()`まで同一マイクロタスク内で同期的につながっているため、フレームの取りこぼしは無い。ただしGPUコマンド発行と実際の画面表示(ラスタライズ完了・合成)の間の非同期のズレは計測できていない。
 
+最後の計測点(`resolved`)から`paint`までは`paint_wait`という専用区間として記録され、他の未計測区間(gap)とは区別して統計に出る。
+
 ### ネットワーク内訳(DNS/TCP/TLS/TTFB)の限界
 
 `pushNetworkSegments`はResource Timing APIから取得する。同一URL(`POST /query`)への並行リクエストが多いと、どのエントリが自分のものか一意に決められないことがあり、時間窓と近さでベストマッチさせているだけ(ベストエフォート)。取れない場合は`fetch_ttfb`という粗い1区間にフォールバックする。cross-originで`Timing-Allow-Origin`が返らない場合も同様。
