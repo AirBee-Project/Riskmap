@@ -1,7 +1,11 @@
 import type { RecordBatch, Table, Vector } from "apache-arrow";
 import type { RGBAColor } from "../types/geometry/color";
 import { createHeatmapColorScale } from "../utils/color/heatmap";
-import type { TileBinary, TileJobRequest } from "./kasaneWorkerProtocol";
+import {
+  EMPTY_TILE,
+  type TileBinary,
+  type TileJobRequest,
+} from "./kasaneWorkerProtocol";
 
 /** 1ボクセル＝閉じたリング（最後の頂点は最初と同じ） */
 const VERTS_PER_VOXEL = 5;
@@ -93,8 +97,20 @@ export function clearBufferPool() {
 // バッファ管理・ジオメトリ生成の共通処理
 // -----------------------------------------------------------------------------
 
-type CellBuffers = Omit<TileBinary, "byteLength" | "count" | "dictionary"> & {
+type CellBuffers = {
+  positions: Float64Array;
+  colors: Uint8Array;
   colors32: Uint32Array;
+  elevations: Float32Array;
+  startIndices: Uint32Array;
+  zs: Uint8Array;
+  fMin: Int32Array;
+  fMax: Int32Array;
+  xMin: Uint32Array;
+  xMax: Uint32Array;
+  yMin: Uint32Array;
+  yMax: Uint32Array;
+  valueRefs: Uint32Array;
 };
 
 function allocateCellBuffers(count: number): CellBuffers {
@@ -119,10 +135,10 @@ function allocateCellBuffers(count: number): CellBuffers {
   const zs = new Uint8Array(getBuffer(count), 0, count);
   const fMin = new Int32Array(getBuffer(count * 4), 0, count);
   const fMax = new Int32Array(getBuffer(count * 4), 0, count);
-  const xMin = new Int32Array(getBuffer(count * 4), 0, count);
-  const xMax = new Int32Array(getBuffer(count * 4), 0, count);
-  const yMin = new Int32Array(getBuffer(count * 4), 0, count);
-  const yMax = new Int32Array(getBuffer(count * 4), 0, count);
+  const xMin = new Uint32Array(getBuffer(count * 4), 0, count);
+  const xMax = new Uint32Array(getBuffer(count * 4), 0, count);
+  const yMin = new Uint32Array(getBuffer(count * 4), 0, count);
+  const yMax = new Uint32Array(getBuffer(count * 4), 0, count);
   const valueRefs = new Uint32Array(getBuffer(count * 4), 0, count);
 
   return {
@@ -235,6 +251,8 @@ export function buildTileBinary(
     count += group.spatialIds.length;
   }
 
+  if (count === 0) return EMPTY_TILE;
+
   const buffers = allocateCellBuffers(count);
   const dictionaryColors = buildDictionaryColors(dictionary, req.heatmapDomain);
 
@@ -289,11 +307,20 @@ function resolveRowRange(
   j: number,
 ): [number, number, number, number, number, number] {
   const fMin = cols.fMins[j];
-  const fMax = cols.fMaxCol?.isValid(j) ? cols.fMaxs[j] : fMin;
+  const fMax =
+    cols.fMaxCol && cols.fMaxs && cols.fMaxCol.isValid(j)
+      ? cols.fMaxs[j]
+      : fMin;
   const xMin = cols.xMins[j];
-  const xMax = cols.xMaxCol?.isValid(j) ? cols.xMaxs[j] : xMin;
+  const xMax =
+    cols.xMaxCol && cols.xMaxs && cols.xMaxCol.isValid(j)
+      ? cols.xMaxs[j]
+      : xMin;
   const yMin = cols.yMins[j];
-  const yMax = cols.yMaxCol?.isValid(j) ? cols.yMaxs[j] : yMin;
+  const yMax =
+    cols.yMaxCol && cols.yMaxs && cols.yMaxCol.isValid(j)
+      ? cols.yMaxs[j]
+      : yMin;
   return [fMin, fMax, xMin, xMax, yMin, yMax];
 }
 
@@ -323,33 +350,37 @@ export function buildTileBinaryFromArrow(
   const batches = table.batches.map(readRangeColumns);
   const count = table.numRows;
 
+  if (count === 0) return EMPTY_TILE;
+
   const buffers = allocateCellBuffers(count);
   const colorScratch = new Uint8Array(4);
   const colorScratch32 = new Uint32Array(colorScratch.buffer);
 
   let i = 0;
   let dictionary: unknown[] = [];
+  let dictionaryColors: (RGBAColor | undefined)[] = [];
+  let dictionaryLoaded = false;
 
   for (const [batchIndex, batch] of table.batches.entries()) {
     const cols = batches[batchIndex];
 
-    const vColData = batch.getChild("value")?.data[0];
-    const vRefCol = vColData?.dictionary as Vector | undefined;
-    const vKeys = vColData?.values as Uint32Array | undefined;
-    const vOffset = vColData?.offset ?? 0;
+    const valueVector = batch.getChild("value");
+    const vRefCol = valueVector?.data[0]?.dictionary as Vector | undefined;
+    const vKeys = valueVector?.toArray() as Uint32Array | undefined;
 
     if (vRefCol) {
       dictionary = Array.from(vRefCol.toArray());
+      dictionaryColors = buildDictionaryColors(dictionary, req.heatmapDomain);
+      dictionaryLoaded = true;
+    } else if (!dictionaryLoaded && dictionary.length === 0) {
+      dictionaryColors = buildDictionaryColors(dictionary, req.heatmapDomain);
+      dictionaryLoaded = true;
     }
-    const dictionaryColors = buildDictionaryColors(
-      dictionary,
-      req.heatmapDomain,
-    );
 
     for (let j = 0; j < cols.numRows; j++) {
       const z = cols.zs[j];
       const [fLo, fHi, xLo, xHi, yLo, yHi] = resolveRowRange(cols, j);
-      const vKey = vKeys ? vKeys[j + vOffset] : 0;
+      const vKey = vKeys ? vKeys[j] : 0;
 
       const cellColor = dictionaryColors[vKey] ?? req.defaultColor;
       colorScratch[0] = cellColor.r;
