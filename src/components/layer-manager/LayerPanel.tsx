@@ -15,10 +15,6 @@ export default function LayerPanel() {
   return (
     <>
       <div className={styles.container}>
-        <div className={styles.tabs}>
-          <div className={`${styles.tab} ${styles.tabActive}`}>マップ作成</div>
-        </div>
-
         <div className={styles.body}>
           <button
             type="button"

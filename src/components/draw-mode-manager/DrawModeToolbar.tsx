@@ -1,7 +1,7 @@
 import {
   IconEraser,
+  IconMapCog,
   IconPointer,
-  IconTools,
   IconView360Number,
 } from "@tabler/icons-react";
 import { useState } from "react";
@@ -49,7 +49,7 @@ export default function DrawModeToolbar({
       )}
       {collapsible && (
         <DrawModeButton
-          icon={IconTools}
+          icon={IconMapCog}
           isActive={expanded}
           onClick={() => setExpanded((v) => !v)}
         />
