@@ -18,6 +18,7 @@ import {
   buildTileBinary,
   buildTileBinaryFromArrow,
   type RawResponse,
+  releaseBuffers,
 } from "./tileBinary";
 
 /**
@@ -157,5 +158,9 @@ self.onmessage = (e: MessageEvent<KasaneWorkerInput>) => {
   if (msg.type === "FETCH_TILE") {
     // await しない。1つの Worker が複数タイルの通信を同時に待てるようにする
     void runTileJob(msg.jobId, msg.payload);
+  }
+
+  if (msg.type === "RELEASE_BUFFERS") {
+    releaseBuffers(msg.buffers);
   }
 };

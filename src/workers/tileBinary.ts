@@ -194,6 +194,70 @@ function countCells(data: NonNullable<RawResponse["data"]>): number {
   return count;
 }
 
+const MAX_POOL_BYTES = 50 * 1024 * 1024; // 50MB per worker
+const bufferPool = new Map<number, ArrayBuffer[]>();
+let currentPoolBytes = 0;
+
+function nextPowerOf2(n: number): number {
+  let p = 8;
+  while (p < n) p *= 2;
+  return p;
+}
+
+export function releaseBuffers(buffers: ArrayBuffer[]) {
+  for (const buf of buffers) {
+    if (currentPoolBytes + buf.byteLength > MAX_POOL_BYTES) {
+      // 上限を超える分はプールせず破棄（GCに任せる）
+      continue;
+    }
+
+    currentPoolBytes += buf.byteLength;
+    const bucketSize = nextPowerOf2(buf.byteLength);
+    let bucket = bufferPool.get(bucketSize);
+    if (!bucket) {
+      bucket = [];
+      bufferPool.set(bucketSize, bucket);
+    }
+    bucket.push(buf);
+  }
+}
+
+function getBuffer(minByteLength: number): ArrayBuffer {
+  const bucketSize = nextPowerOf2(minByteLength);
+  const bucket = bufferPool.get(bucketSize);
+
+  if (bucket && bucket.length > 0) {
+    const buf = bucket.pop();
+    if (buf) {
+      currentPoolBytes -= buf.byteLength;
+      return buf;
+    }
+  }
+
+  return new ArrayBuffer(bucketSize);
+}
+
+export function clearBufferPool() {
+  bufferPool.clear();
+  currentPoolBytes = 0;
+}
+
+/** count 個ぶんの binary attributes 一式を、プールされた ArrayBuffer 上に確保する */
+function allocateCellBuffers(
+  count: number,
+): CellBuffers & { colors: Uint8Array } {
+  const positions = new Float64Array(getBuffer(count * 3 * 8), 0, count * 3);
+  const colors = new Uint8Array(getBuffer(count * 4), 0, count * 4);
+  const radii = new Float32Array(getBuffer(count * 4), 0, count);
+  const zs = new Uint8Array(getBuffer(count), 0, count);
+  const fs = new Int32Array(getBuffer(count * 4), 0, count);
+  const xs = new Int32Array(getBuffer(count * 4), 0, count);
+  const ys = new Int32Array(getBuffer(count * 4), 0, count);
+  const valueRefs = new Uint32Array(getBuffer(count * 4), 0, count);
+  const colors32 = new Uint32Array(colors.buffer);
+  return { positions, colors, colors32, radii, zs, fs, xs, ys, valueRefs };
+}
+
 /**
  * レスポンス JSON を deck.gl の binary attributes へ直接展開する。
  * ボクセル1個ごとの JS オブジェクトは作らない。
@@ -206,25 +270,8 @@ export function buildTileBinary(
   const data = json.data ?? [];
   const count = countCells(data);
 
-  const positions = new Float64Array(count * 3);
-  const colors = new Uint8Array(count * 4);
-  const radii = new Float32Array(count);
-  const zs = new Uint8Array(count);
-  const fs = new Int32Array(count);
-  const xs = new Int32Array(count);
-  const ys = new Int32Array(count);
-  const valueRefs = new Uint32Array(count);
-  const colors32 = new Uint32Array(colors.buffer);
-  const buffers: CellBuffers = {
-    positions,
-    colors32,
-    radii,
-    zs,
-    fs,
-    xs,
-    ys,
-    valueRefs,
-  };
+  const buffers = allocateCellBuffers(count);
+  const { positions, colors, radii, zs, fs, xs, ys, valueRefs } = buffers;
 
   const dictionaryColors32 = buildDictionaryColors32(
     dictionary,
@@ -342,25 +389,8 @@ export function buildTileBinaryFromArrow(
     }
   }
 
-  const positions = new Float64Array(count * 3);
-  const colors = new Uint8Array(count * 4);
-  const radii = new Float32Array(count);
-  const zs = new Uint8Array(count);
-  const fs = new Int32Array(count);
-  const xs = new Int32Array(count);
-  const ys = new Int32Array(count);
-  const valueRefs = new Uint32Array(count);
-  const colors32 = new Uint32Array(colors.buffer);
-  const buffers: CellBuffers = {
-    positions,
-    colors32,
-    radii,
-    zs,
-    fs,
-    xs,
-    ys,
-    valueRefs,
-  };
+  const buffers = allocateCellBuffers(count);
+  const { positions, colors, radii, zs, fs, xs, ys, valueRefs } = buffers;
 
   let i = 0;
   let dictionary: unknown[] = [];
