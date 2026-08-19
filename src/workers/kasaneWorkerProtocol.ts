@@ -16,10 +16,10 @@ export type TileBinary = {
   zs: Uint8Array;
   fMin: Int32Array;
   fMax: Int32Array;
-  xMin: Int32Array;
-  xMax: Int32Array;
-  yMin: Int32Array;
-  yMax: Int32Array;
+  xMin: Uint32Array;
+  xMax: Uint32Array;
+  yMin: Uint32Array;
+  yMax: Uint32Array;
   valueRefs: Uint32Array;
   dictionary: unknown[];
   /** deck.gl の maxCacheByteSize が参照する */
@@ -105,10 +105,10 @@ export const EMPTY_TILE: TileBinary = {
   zs: new Uint8Array(0),
   fMin: new Int32Array(0),
   fMax: new Int32Array(0),
-  xMin: new Int32Array(0),
-  xMax: new Int32Array(0),
-  yMin: new Int32Array(0),
-  yMax: new Int32Array(0),
+  xMin: new Uint32Array(0),
+  xMax: new Uint32Array(0),
+  yMin: new Uint32Array(0),
+  yMax: new Uint32Array(0),
   valueRefs: new Uint32Array(0),
   dictionary: [],
   byteLength: 0,

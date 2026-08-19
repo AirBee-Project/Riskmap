@@ -1,3 +1,4 @@
+import { tableFromIPC } from "apache-arrow";
 import {
   epochNow,
   isTraceEnabled,
@@ -9,11 +10,13 @@ import {
 import {
   type KasaneWorkerInput,
   type KasaneWorkerOutput,
+  type TileBinary,
   type TileJobRequest,
   tileTransferables,
 } from "./kasaneWorkerProtocol";
 import {
   buildTileBinary,
+  buildTileBinaryFromArrow,
   type RawResponse,
   releaseBuffers,
 } from "./tileBinary";
@@ -37,6 +40,74 @@ function post(msg: KasaneWorkerOutput, transfer?: Transferable[]) {
   }
 }
 
+async function fetchAndParseTile(
+  req: TileJobRequest,
+  controller: AbortController,
+  segments: Segment[],
+): Promise<TileBinary> {
+  const traceOn = isTraceEnabled();
+  const fetchStartRaw = traceOn ? performance.now() : 0;
+  const fetchStart = traceOn ? epochNow() : 0;
+  const res = await fetch(req.url, {
+    method: "POST",
+    signal: controller.signal,
+    headers: {
+      Authorization: `Bearer ${req.token}`,
+      "Content-Type": "application/json",
+      Accept: "application/vnd.apache.arrow.stream, application/json",
+      traceparent: req.traceparent,
+    },
+    body: JSON.stringify(req.body),
+  });
+  const responseReceivedRaw = traceOn ? performance.now() : 0;
+  const responseReceived = traceOn ? epochNow() : 0;
+
+  if (!res.ok) {
+    const error = new Error(`Kasane API エラー (HTTP ${res.status})`);
+    (error as Error & { status?: number }).status = res.status;
+    throw error;
+  }
+
+  if (traceOn) {
+    const gotNetworkDetail = pushNetworkSegments(
+      segments,
+      req.url,
+      fetchStartRaw,
+      responseReceivedRaw,
+    );
+    if (!gotNetworkDetail) {
+      segments.push({
+        id: "fetch_ttfb",
+        start: fetchStart,
+        end: responseReceived,
+      });
+    }
+  }
+
+  const contentType = res.headers.get("Content-Type") || "";
+  let tile: TileBinary;
+  if (contentType.startsWith("application/vnd.apache.arrow.stream")) {
+    const buffer = await traced(segments, "body_download", () =>
+      res.arrayBuffer(),
+    );
+    const table = await traced(segments, "arrow_parse", () =>
+      tableFromIPC(buffer),
+    );
+    tile = await traced(segments, "decode", () =>
+      buildTileBinaryFromArrow(table, req),
+    );
+  } else {
+    const text = await traced(segments, "body_download", () => res.text());
+    const json = await traced(
+      segments,
+      "json_parse",
+      () => JSON.parse(text) as RawResponse,
+    );
+    tile = await traced(segments, "decode", () => buildTileBinary(json, req));
+  }
+  return tile;
+}
+
 async function runTileJob(jobId: number, req: TileJobRequest) {
   const controller = new AbortController();
   controllers.set(jobId, controller);
@@ -45,75 +116,30 @@ async function runTileJob(jobId: number, req: TileJobRequest) {
   mark(segments, "worker_received");
 
   try {
-    const traceOn = isTraceEnabled();
-    const fetchStartRaw = traceOn ? performance.now() : 0;
-    const fetchStart = traceOn ? epochNow() : 0;
-    const res = await fetch(req.url, {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${req.token}`,
-        "Content-Type": "application/json",
-        traceparent: req.traceparent,
-      },
-      body: JSON.stringify(req.body),
-    });
-    const responseReceivedRaw = traceOn ? performance.now() : 0;
-    const responseReceived = traceOn ? epochNow() : 0;
+    const tile = await fetchAndParseTile(req, controller, segments);
 
-    if (!res.ok) {
-      post({
-        type: "TILE_ERROR",
-        jobId,
-        status: res.status,
-        message: `Kasane API エラー (HTTP ${res.status})`,
-      });
-      return;
-    }
-
-    if (traceOn) {
-      // DNS/TCP/TLS/TTFB の内訳が取れなければ、代わりに粒度の粗い1区間を積む
-      const gotNetworkDetail = pushNetworkSegments(
-        segments,
-        req.url,
-        fetchStartRaw,
-        responseReceivedRaw,
-      );
-      if (!gotNetworkDetail) {
-        segments.push({
-          id: "fetch_ttfb",
-          start: fetchStart,
-          end: responseReceived,
-        });
-      }
-    }
-
-    // res.json() だと body 受信と JSON.parse を分離計測できないため手動で分ける
-    const text = await traced(segments, "body_download", () => res.text());
-    const json = await traced(
-      segments,
-      "json_parse",
-      () => JSON.parse(text) as RawResponse,
-    );
-    const tile = await traced(segments, "decode", () =>
-      buildTileBinary(json, req),
-    );
     mark(segments, "worker_posted");
+    if (segments.length > 0) {
+      segments[segments.length - 1].end = performance.now();
+    }
 
     post(
       { type: "TILE_RESULT", jobId, payload: tile, segments },
       tileTransferables(tile),
     );
-  } catch (error) {
-    if ((error as Error).name === "AbortError") {
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
       post({ type: "TILE_ABORTED", jobId });
       return;
     }
+    console.error("[KasaneWorker] Uncaught Error processing tile:", err);
+    const status =
+      err instanceof Error && "status" in err ? (err.status as number) : null;
     post({
       type: "TILE_ERROR",
       jobId,
-      status: null,
-      message: (error as Error).message,
+      status,
+      message: err instanceof Error ? err.message : String(err),
     });
   } finally {
     controllers.delete(jobId);
