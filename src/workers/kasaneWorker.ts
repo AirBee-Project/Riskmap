@@ -85,7 +85,7 @@ async function fetchAndParseTile(
 
   const contentType = res.headers.get("Content-Type") || "";
   let tile: TileBinary;
-  if (contentType.includes("apache.arrow.stream")) {
+  if (contentType.startsWith("application/vnd.apache.arrow.stream")) {
     const buffer = await traced(segments, "body_download", () =>
       res.arrayBuffer(),
     );
