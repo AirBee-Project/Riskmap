@@ -104,9 +104,6 @@ export function buildTileBinary(
   const dictionaryColors = buildDictionaryColors(dictionary, req.heatmapDomain);
   const colors32 = new Uint32Array(colors.buffer);
 
-  let latCacheHit = 0;
-  let latCacheMiss = 0;
-
   let i = 0;
   for (const group of data) {
     const cellColor = dictionaryColors[group.valueRef] ?? req.defaultColor;
@@ -162,7 +159,6 @@ export function buildTileBinary(
         const cacheKey = `${z}-${y}`;
         let lats = latCache.get(cacheKey);
         if (!lats) {
-          latCacheMiss++;
           const maxLat =
             (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
           const minLat =
@@ -179,8 +175,6 @@ export function buildTileBinary(
             }
           }
           latCache.set(cacheKey, lats);
-        } else {
-          latCacheHit++;
         }
         const { maxLat, minLat } = lats;
         const radius = ((maxLat - minLat) * LAT_METERS) / 2;
@@ -207,14 +201,6 @@ export function buildTileBinary(
         }
       }
     }
-  }
-
-  const totalLatAccess = latCacheHit + latCacheMiss;
-  if (totalLatAccess > 0) {
-    const hitRate = ((latCacheHit / totalLatAccess) * 100).toFixed(2);
-    console.log(
-      `[latCache] Hit: ${latCacheHit}, Miss: ${latCacheMiss}, Hit Rate: ${hitRate}%`,
-    );
   }
 
   return {
@@ -249,18 +235,29 @@ export function buildTileBinaryFromArrow(
 ): TileBinary {
   let count = 0;
   for (const batch of table.batches) {
-    const fMins = batch.getChild("fMin")?.data[0].values as Int32Array;
-    const fMaxs = batch.getChild("fMax")?.data[0].values as Int32Array;
-    const xMins = batch.getChild("xMin")?.data[0].values as Uint32Array;
-    const xMaxs = batch.getChild("xMax")?.data[0].values as Uint32Array;
-    const yMins = batch.getChild("yMin")?.data[0].values as Uint32Array;
-    const yMaxs = batch.getChild("yMax")?.data[0].values as Uint32Array;
+    const fCol = batch.getChild("fMin");
+    const xCol = batch.getChild("xMin");
+    const yCol = batch.getChild("yMin");
+    const zCol = batch.getChild("z");
+
+    const fMins = fCol?.toArray() as Int32Array;
+    const fMaxs = batch.getChild("fMax")?.toArray() as Int32Array;
+    const xMins = xCol?.toArray() as Uint32Array;
+    const xMaxs = batch.getChild("xMax")?.toArray() as Uint32Array;
+    const yMins = yCol?.toArray() as Uint32Array;
+    const yMaxs = batch.getChild("yMax")?.toArray() as Uint32Array;
+    const zs = zCol?.toArray() as Uint8Array;
 
     for (let j = 0; j < batch.numRows; j++) {
-      count +=
-        (fMaxs[j] - fMins[j] + 1) *
-        (xMaxs[j] - xMins[j] + 1) *
-        (yMaxs[j] - yMins[j] + 1);
+      const z = zs[j];
+      const fMin = fCol?.isValid(j) ? fMins[j] : 0;
+      const fMax = fCol?.isValid(j) ? fMaxs[j] : 0;
+      const xMin = xCol?.isValid(j) ? xMins[j] : 0;
+      const xMax = xCol?.isValid(j) ? xMaxs[j] : 2 ** z - 1;
+      const yMin = yCol?.isValid(j) ? yMins[j] : 0;
+      const yMax = yCol?.isValid(j) ? yMaxs[j] : 2 ** z - 1;
+
+      count += (fMax - fMin + 1) * (xMax - xMin + 1) * (yMax - yMin + 1);
     }
   }
 
@@ -274,21 +271,28 @@ export function buildTileBinaryFromArrow(
   const valueRefs = new Uint32Array(count);
 
   const colors32 = new Uint32Array(colors.buffer);
-  let latCacheHit = 0;
-  let latCacheMiss = 0;
   let i = 0;
 
   for (const batch of table.batches) {
-    const zCol = batch.getChild("z")?.data[0].values as Uint8Array;
-    const fMins = batch.getChild("fMin")?.data[0].values as Int32Array;
-    const fMaxs = batch.getChild("fMax")?.data[0].values as Int32Array;
-    const xMins = batch.getChild("xMin")?.data[0].values as Uint32Array;
-    const xMaxs = batch.getChild("xMax")?.data[0].values as Uint32Array;
-    const yMins = batch.getChild("yMin")?.data[0].values as Uint32Array;
-    const yMaxs = batch.getChild("yMax")?.data[0].values as Uint32Array;
-    const vRefCol = batch.getChild("value")?.data[0]
-      .dictionary as import("apache-arrow").Vector;
-    const vKeys = batch.getChild("value")?.data[0].values as Uint32Array;
+    const fCol = batch.getChild("fMin");
+    const xCol = batch.getChild("xMin");
+    const yCol = batch.getChild("yMin");
+    const zCol = batch.getChild("z");
+
+    // toArray() は Arrow のチャンクや offset をすべて安全に解決した TypedArray を返します
+    const zArr = zCol?.toArray() as Uint8Array;
+    const fMins = fCol?.toArray() as Int32Array;
+    const fMaxs = batch.getChild("fMax")?.toArray() as Int32Array;
+    const xMins = xCol?.toArray() as Uint32Array;
+    const xMaxs = batch.getChild("xMax")?.toArray() as Uint32Array;
+    const yMins = yCol?.toArray() as Uint32Array;
+    const yMaxs = batch.getChild("yMax")?.toArray() as Uint32Array;
+
+    const vColData = batch.getChild("value")?.data[0];
+    const vRefCol = vColData?.dictionary as import("apache-arrow").Vector;
+    // value のインデックス(keys)を取り出す際は offset を加味する必要があります
+    const vKeys = vColData?.values as Uint32Array;
+    const vOffset = vColData?.offset ?? 0;
 
     const dictionary = vRefCol.toArray();
     const dictionaryColors = buildDictionaryColors(
@@ -298,14 +302,14 @@ export function buildTileBinaryFromArrow(
 
     const len = batch.numRows;
     for (let j = 0; j < len; j++) {
-      const z = zCol[j];
-      const fMin = fMins[j];
-      const fMax = fMaxs[j];
-      const xMin = xMins[j];
-      const xMax = xMaxs[j];
-      const yMin = yMins[j];
-      const yMax = yMaxs[j];
-      const vKey = vKeys[j];
+      const z = zArr[j];
+      const fMin = fCol?.isValid(j) ? fMins[j] : 0;
+      const fMax = fCol?.isValid(j) ? fMaxs[j] : 0;
+      const xMin = xCol?.isValid(j) ? xMins[j] : 0;
+      const xMax = xCol?.isValid(j) ? xMaxs[j] : 2 ** z - 1;
+      const yMin = yCol?.isValid(j) ? yMins[j] : 0;
+      const yMax = yCol?.isValid(j) ? yMaxs[j] : 2 ** z - 1;
+      const vKey = vKeys[j + vOffset];
 
       const cellColor = dictionaryColors[vKey] ?? req.defaultColor;
       const alpha = correctedAlpha(cellColor.a, req.stackDepth);
@@ -326,7 +330,6 @@ export function buildTileBinaryFromArrow(
         const cacheKey = `${z}-${y}`;
         let lats = latCache.get(cacheKey);
         if (!lats) {
-          latCacheMiss++;
           const maxLat =
             (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
           const minLat =
@@ -334,8 +337,6 @@ export function buildTileBinaryFromArrow(
             Math.PI;
           lats = { maxLat, minLat };
           latCache.set(cacheKey, lats);
-        } else {
-          latCacheHit++;
         }
         const { maxLat, minLat } = lats;
         const radius = ((maxLat - minLat) * LAT_METERS) / 2;
@@ -362,14 +363,6 @@ export function buildTileBinaryFromArrow(
         }
       }
     }
-  }
-
-  const totalLatAccess = latCacheHit + latCacheMiss;
-  if (totalLatAccess > 0) {
-    const hitRate = ((latCacheHit / totalLatAccess) * 100).toFixed(2);
-    console.log(
-      `[latCache Arrow] Hit: ${latCacheHit}, Miss: ${latCacheMiss}, Hit Rate: ${hitRate}%`,
-    );
   }
 
   return {
