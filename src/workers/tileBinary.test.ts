@@ -1,20 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { createHeatmapColorScale } from "../utils/color/heatmap";
 import { voxelToGeometry } from "../utils/parser/voxelToGeometry";
+import { tileTransferables } from "./kasaneWorkerProtocol";
 import {
   buildTileBinary,
-  correctedAlpha,
   type RawResponse,
+  releaseBuffers,
 } from "./tileBinary";
 
-/**
- * バイナリ化した描画パスが、従来の VoxelGeometry 経由の描画と
- * 同じ座標・半径・色を出すことを固定する。
- */
+/** voxelToGeometry は Senri と共通の時空間ID定義 */
 
 const DEFAULT_COLOR = { r: 220, g: 120, b: 20, a: 160 };
 const HEATMAP_DOMAIN: [number, number] = [0, 100];
-const LAT_METERS = 111320;
 
 const response: RawResponse = {
   dictionary: [0, 50, 100],
@@ -22,88 +19,101 @@ const response: RawResponse = {
     {
       valueRef: 0,
       spatialIds: [
-        { z: 18, f: 3, x: 232847, y: 103246 },
-        { z: 18, f: -1, x: 232848, y: 103246 },
+        // 範囲（x方向2セル・f方向4セル）
+        { z: 21, f: [1, 4], x: [1871946, 1871947], y: [770144, 770144] },
+        // 単一セル
+        { z: 21, f: 3, x: 1871950, y: 770150 },
       ],
     },
     {
       valueRef: 2,
-      spatialIds: [{ z: 20, f: 12, x: 931386, y: 412987 }],
+      spatialIds: [
+        { z: 18, f: [-3, -1], x: [232847, 232849], y: [103246, 103248] },
+      ],
     },
   ],
 };
 
-describe("buildTileBinary", () => {
-  const stackDepth = 21;
+function expectedFor(
+  sid: Record<string, unknown>,
+  color: typeof DEFAULT_COLOR,
+) {
+  const rng = (v: unknown): [number, number] =>
+    v === undefined
+      ? [0, 0]
+      : Array.isArray(v)
+        ? [v[0] as number, (v.length > 1 ? v[1] : v[0]) as number]
+        : [v as number, v as number];
+  const [fMin, fMax] = rng(sid.f);
+  const [xMin, xMax] = rng(sid.x);
+  const [yMin, yMax] = rng(sid.y);
+  return voxelToGeometry(
+    { z: sid.z as number, fMin, fMax, xMin, xMax, yMin, yMax },
+    color,
+  );
+}
 
-  it("従来の voxelToGeometry と同じ位置・半径・色を出す", () => {
+describe("buildTileBinary", () => {
+  it("rangeId 1件につき箱1個で、頂点も高さも voxelToGeometry と一致する", () => {
     const tile = buildTileBinary(response, {
       heatmapDomain: HEATMAP_DOMAIN,
       defaultColor: DEFAULT_COLOR,
-      stackDepth,
     });
 
     expect(tile.count).toBe(3);
+    expect(tile.positions.length).toBe(3 * 5 * 3);
 
     const scale = createHeatmapColorScale(HEATMAP_DOMAIN);
     let i = 0;
     for (const group of response.data ?? []) {
-      const cellColor = scale(
+      const color = scale(
         (response.dictionary ?? [])[group.valueRef] as number,
       );
-      const alpha = correctedAlpha(cellColor.a, stackDepth);
-
       for (const sid of group.spatialIds) {
-        const f = sid.f as number;
-        const x = sid.x as number;
-        const y = sid.y as number;
-        const geom = voxelToGeometry(
-          {
-            z: sid.z,
-            fMin: f,
-            fMax: f,
-            xMin: x,
-            xMax: x,
-            yMin: y,
-            yMax: y,
-          },
-          cellColor,
-        );
+        const geom = expectedFor(sid as Record<string, unknown>, color);
 
-        // 位置は従来と同じくセルの北東角 + 高度
-        expect(tile.positions[i * 3]).toBeCloseTo(geom.points[0][0], 12);
-        expect(tile.positions[i * 3 + 1]).toBeCloseTo(geom.points[0][1], 12);
-        expect(tile.positions[i * 3 + 2]).toBe(geom.altitude);
+        for (let p = 0; p < 5; p++) {
+          const o = i * 15 + p * 3;
+          expect(tile.positions[o]).toBeCloseTo(geom.points[p][0], 12);
+          expect(tile.positions[o + 1]).toBeCloseTo(geom.points[p][1], 12);
+          expect(tile.positions[o + 2]).toBe(geom.altitude);
+        }
+        expect(tile.positions[i * 15]).toBe(tile.positions[i * 15 + 12]);
+        expect(tile.positions[i * 15 + 1]).toBe(tile.positions[i * 15 + 13]);
 
-        // 半径は従来の cellRadius と同じ式
-        const expectedRadius =
-          (Math.abs(geom.points[0][1] - geom.points[2][1]) * LAT_METERS) / 2;
-        expect(tile.radii[i]).toBeCloseTo(expectedRadius, 3);
+        for (let p = 0; p < 5; p++) {
+          expect(tile.elevations[i * 5 + p]).toBeCloseTo(geom.elevation, 3);
+          expect(
+            Array.from(tile.colors.slice((i * 5 + p) * 4, (i * 5 + p) * 4 + 4)),
+          ).toEqual([color.r, color.g, color.b, color.a]);
+        }
 
-        expect(Array.from(tile.colors.slice(i * 4, i * 4 + 4))).toEqual([
-          cellColor.r,
-          cellColor.g,
-          cellColor.b,
-          alpha,
-        ]);
-
-        expect(tile.zs[i]).toBe(sid.z);
-        expect(tile.fs[i]).toBe(f);
-        expect(tile.xs[i]).toBe(x);
-        expect(tile.ys[i]).toBe(y);
+        expect(tile.startIndices[i]).toBe(i * 5);
         expect(tile.valueRefs[i]).toBe(group.valueRef);
         i++;
       }
     }
+    expect(tile.startIndices[tile.count]).toBe(tile.count * 5);
+  });
+
+  it("ツールチップの空間IDは範囲を min:max で表す", async () => {
+    const { voxelInfoAt } = await import("./kasaneWorkerProtocol");
+    const tile = buildTileBinary(response, {
+      heatmapDomain: HEATMAP_DOMAIN,
+      defaultColor: DEFAULT_COLOR,
+    });
+
+    expect(voxelInfoAt(tile, 0)?.voxelId).toBe("21/1:4/1871946:1871947/770144");
+    expect(voxelInfoAt(tile, 1)?.voxelId).toBe("21/3/1871950/770150");
+    expect(voxelInfoAt(tile, 0)?.value).toBe(0);
+    expect(voxelInfoAt(tile, 2)?.value).toBe(100);
   });
 
   it("ヒートマップ対象外の型では defaultColor を使う", () => {
     const tile = buildTileBinary(response, {
       heatmapDomain: null,
       defaultColor: DEFAULT_COLOR,
-      stackDepth: 1,
     });
-
     expect(Array.from(tile.colors.slice(0, 4))).toEqual([
       DEFAULT_COLOR.r,
       DEFAULT_COLOR.g,
@@ -115,33 +125,51 @@ describe("buildTileBinary", () => {
   it("空レスポンスでも壊れない", () => {
     const tile = buildTileBinary(
       { dictionary: [], data: [] },
-      {
-        heatmapDomain: HEATMAP_DOMAIN,
-        defaultColor: DEFAULT_COLOR,
-        stackDepth: 1,
-      },
+      { heatmapDomain: HEATMAP_DOMAIN, defaultColor: DEFAULT_COLOR },
     );
     expect(tile.count).toBe(0);
     expect(tile.positions.length).toBe(0);
+    expect(tile.startIndices.length).toBe(1);
   });
+});
 
-  it("負の f でも高度が従来と一致する", () => {
-    const tile = buildTileBinary(
-      {
-        dictionary: [10],
-        data: [{ valueRef: 0, spatialIds: [{ z: 16, f: -3, x: 100, y: 200 }] }],
-      },
-      {
-        heatmapDomain: HEATMAP_DOMAIN,
-        defaultColor: DEFAULT_COLOR,
-        stackDepth: 1,
-      },
-    );
-    const geom = voxelToGeometry(
-      { z: 16, fMin: -3, fMax: -3, xMin: 100, xMax: 100, yMin: 200, yMax: 200 },
-      DEFAULT_COLOR,
-    );
-    expect(tile.positions[2]).toBe(geom.altitude);
-    expect(tile.fs[0]).toBe(-3);
+describe("バッファ再利用", () => {
+  it("使い回したバッファに前回の値が残らない", () => {
+    const big: RawResponse = {
+      dictionary: [50],
+      data: [
+        {
+          valueRef: 0,
+          spatialIds: Array.from({ length: 40 }, (_, k) => ({
+            z: 21,
+            f: [1, 2] as [number, number],
+            x: [1871946 + k, 1871947 + k] as [number, number],
+            y: [770144 + k, 770144 + k] as [number, number],
+          })),
+        },
+      ],
+    };
+    const req = {
+      heatmapDomain: HEATMAP_DOMAIN,
+      defaultColor: DEFAULT_COLOR,
+    };
+
+    const first = buildTileBinary(big, req);
+    releaseBuffers(tileTransferables(first) as ArrayBuffer[]);
+
+    const second = buildTileBinary(response, req);
+    expect(second.count).toBe(3);
+    expect(second.startIndices[second.count]).toBe(second.count * 5);
+    for (let i = 0; i < second.count; i++) {
+      expect(second.zs[i]).toBeGreaterThan(0);
+      expect(second.startIndices[i]).toBe(i * 5);
+    }
+    for (let v = 0; v < second.count * 5; v++) {
+      expect(Number.isFinite(second.elevations[v])).toBe(true);
+      expect(second.elevations[v]).toBeGreaterThan(0);
+    }
+    for (let p = 0; p < second.count * 15; p++) {
+      expect(Number.isFinite(second.positions[p])).toBe(true);
+    }
   });
 });

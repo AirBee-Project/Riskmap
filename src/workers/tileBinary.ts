@@ -3,27 +3,8 @@ import type { RGBAColor } from "../types/geometry/color";
 import { createHeatmapColorScale } from "../utils/color/heatmap";
 import type { TileBinary, TileJobRequest } from "./kasaneWorkerProtocol";
 
-const LAT_METERS = 111320;
-
-/** 最大値のセル */
-const STACK_PEAK_ALPHA = 100;
-
-/** z を y と衝突しない範囲までシフトして1つの数値キーに畳み込む（z は最大でも u8） */
-const LAT_CACHE_Z_SHIFT = 2 ** 31;
-
-/**
- * 柱1本ぶんの合成が単セルと同じ不透明度になるよう、1枚あたりを割り戻す。
- */
-export function correctedAlpha(alpha: number, depth: number): number {
-  if (depth <= 1) return alpha;
-  if (alpha >= 255) return STACK_PEAK_ALPHA;
-  return Math.round(255 * (1 - (1 - alpha / 255) ** (1 / depth)));
-}
-
-/** RGBA を Uint32 の1ワードへリトルエンディアンでパックする（colors32 にそのまま書ける形） */
-function packRGBA32(r: number, g: number, b: number, a: number): number {
-  return ((a << 24) | (b << 16) | (g << 8) | r) >>> 0;
-}
+/** 1ボクセル＝閉じたリング（最後の頂点は最初と同じ） */
+const VERTS_PER_VOXEL = 5;
 
 export type RawSpatialId = {
   z: number;
@@ -37,37 +18,17 @@ export type RawResponse = {
   data?: { valueRef: number; spatialIds: RawSpatialId[] }[];
 };
 
-const latCache = new Map<number, { maxLat: number; minLat: number }>();
-
-/** 指定タイル行の緯度範囲をキャッシュ付きで求める */
-function latRangeFor(
-  z: number,
-  y: number,
-  n: number,
-): { maxLat: number; minLat: number } {
-  const cacheKey = z * LAT_CACHE_Z_SHIFT + y;
-  let lats = latCache.get(cacheKey);
-  if (!lats) {
-    const maxLat =
-      (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
-    const minLat =
-      (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 1)) / n))) * 180) / Math.PI;
-    lats = { maxLat, minLat };
-
-    if (latCache.size >= 50000) {
-      let deleteCount = 10000;
-      for (const key of latCache.keys()) {
-        latCache.delete(key);
-        deleteCount--;
-        if (deleteCount <= 0) break;
-      }
-    }
-    latCache.set(cacheKey, lats);
-  }
-  return lats;
+function rangeMin(val: number | [number, number] | undefined): number {
+  if (val === undefined) return 0;
+  return typeof val === "number" ? val : val[0];
 }
 
-/** セルごとではなく値辞書の単位で配色する */
+function rangeMax(val: number | [number, number] | undefined): number {
+  if (val === undefined) return 0;
+  if (typeof val === "number") return val;
+  return val.length > 1 ? val[1] : val[0];
+}
+
 function buildDictionaryColors(
   dictionary: unknown[],
   heatmapDomain: [number, number] | null,
@@ -78,120 +39,6 @@ function buildDictionaryColors(
     const num = typeof val === "number" ? val : Number(val);
     return Number.isNaN(num) ? undefined : scale(num);
   });
-}
-
-/** 値辞書の各エントリぶんの packed RGBA を前計算する（セル単位ではなく値単位でしか変わらないため） */
-function buildDictionaryColors32(
-  dictionary: unknown[],
-  heatmapDomain: [number, number] | null,
-  defaultColor: RGBAColor,
-  stackDepth: number,
-): Uint32Array {
-  const dictionaryColors = buildDictionaryColors(dictionary, heatmapDomain);
-  const packed = new Uint32Array(dictionary.length);
-  for (let d = 0; d < dictionary.length; d++) {
-    const cellColor = dictionaryColors[d] ?? defaultColor;
-    const alpha = correctedAlpha(cellColor.a, stackDepth);
-    packed[d] = packRGBA32(cellColor.r, cellColor.g, cellColor.b, alpha);
-  }
-  return packed;
-}
-
-type CellBuffers = {
-  positions: Float64Array;
-  colors32: Uint32Array;
-  radii: Float32Array;
-  zs: Uint8Array;
-  fs: Int32Array;
-  xs: Int32Array;
-  ys: Int32Array;
-  valueRefs: Uint32Array;
-};
-
-/**
- * z/f/x/y の範囲1つぶんをボクセルへ展開し、binary attributes に書き込む。
- * JSON 経路・Arrow 経路のどちらも、行の読み出し方が違うだけでこの展開処理は共通。
- */
-function fillCellRange(
-  buffers: CellBuffers,
-  startIndex: number,
-  z: number,
-  fMin: number,
-  fMax: number,
-  xMin: number,
-  xMax: number,
-  yMin: number,
-  yMax: number,
-  valueRef: number,
-  color32: number,
-): number {
-  const { positions, colors32, radii, zs, fs, xs, ys, valueRefs } = buffers;
-  const n = 2 ** z;
-  const zScale = 33554432 / n;
-  const lonStep = 360 / n;
-  const fCount = fMax - fMin + 1;
-  let i = startIndex;
-
-  for (let y = yMin; y <= yMax; y++) {
-    const { maxLat, minLat } = latRangeFor(z, y, n);
-    const radius = ((maxLat - minLat) * LAT_METERS) / 2;
-
-    for (let x = xMin; x <= xMax; x++) {
-      const maxLon = -180 + lonStep * (x + 1);
-
-      zs.fill(z, i, i + fCount);
-      xs.fill(x, i, i + fCount);
-      ys.fill(y, i, i + fCount);
-      radii.fill(radius, i, i + fCount);
-      valueRefs.fill(valueRef, i, i + fCount);
-      colors32.fill(color32, i, i + fCount);
-
-      for (let f = fMin; f <= fMax; f++) {
-        const p = i * 3;
-        positions[p] = maxLon;
-        positions[p + 1] = maxLat;
-        positions[p + 2] = zScale * f;
-
-        fs[i] = f;
-        i++;
-      }
-    }
-  }
-  return i;
-}
-
-function tileByteLength(
-  tile: Omit<TileBinary, "byteLength" | "dictionary">,
-): number {
-  return (
-    tile.positions.byteLength +
-    tile.colors.byteLength +
-    tile.radii.byteLength +
-    tile.zs.byteLength +
-    tile.fs.byteLength +
-    tile.xs.byteLength +
-    tile.ys.byteLength +
-    tile.valueRefs.byteLength
-  );
-}
-
-function rangeOf(v: number | [number, number] | undefined): [number, number] {
-  if (v === undefined) return [0, 0];
-  if (typeof v === "number") return [v, v];
-  return v.length > 1 ? [v[0], v[1]] : [v[0], v[0]];
-}
-
-function countCells(data: NonNullable<RawResponse["data"]>): number {
-  let count = 0;
-  for (const group of data) {
-    for (const sid of group.spatialIds) {
-      const [fMin, fMax] = rangeOf(sid.f);
-      const [xMin, xMax] = rangeOf(sid.x);
-      const [yMin, yMax] = rangeOf(sid.y);
-      count += (fMax - fMin + 1) * (xMax - xMin + 1) * (yMax - yMin + 1);
-    }
-  }
-  return count;
 }
 
 const MAX_POOL_BYTES = 50 * 1024 * 1024; // 50MB per worker
@@ -242,99 +89,154 @@ export function clearBufferPool() {
   currentPoolBytes = 0;
 }
 
-/** count 個ぶんの binary attributes 一式を、プールされた ArrayBuffer 上に確保する */
-function allocateCellBuffers(
-  count: number,
-): CellBuffers & { colors: Uint8Array } {
-  const positions = new Float64Array(getBuffer(count * 3 * 8), 0, count * 3);
-  const colors = new Uint8Array(getBuffer(count * 4), 0, count * 4);
-  const radii = new Float32Array(getBuffer(count * 4), 0, count);
-  const zs = new Uint8Array(getBuffer(count), 0, count);
-  const fs = new Int32Array(getBuffer(count * 4), 0, count);
-  const xs = new Int32Array(getBuffer(count * 4), 0, count);
-  const ys = new Int32Array(getBuffer(count * 4), 0, count);
-  const valueRefs = new Uint32Array(getBuffer(count * 4), 0, count);
-  const colors32 = new Uint32Array(colors.buffer);
-  return { positions, colors, colors32, radii, zs, fs, xs, ys, valueRefs };
-}
-
-/**
- * レスポンス JSON を deck.gl の binary attributes へ直接展開する。
- * ボクセル1個ごとの JS オブジェクトは作らない。
- */
+/** 座標の求め方は utils/parser/voxelToGeometry と同じ（Senri と共通の定義） */
 export function buildTileBinary(
   json: RawResponse,
-  req: Pick<TileJobRequest, "heatmapDomain" | "defaultColor" | "stackDepth">,
+  req: Pick<TileJobRequest, "heatmapDomain" | "defaultColor">,
 ): TileBinary {
   const dictionary = json.dictionary ?? [];
   const data = json.data ?? [];
-  const count = countCells(data);
 
-  const buffers = allocateCellBuffers(count);
-  const { positions, colors, radii, zs, fs, xs, ys, valueRefs } = buffers;
+  let count = 0;
+  for (const group of data) {
+    count += group.spatialIds.length;
+  }
 
-  const dictionaryColors32 = buildDictionaryColors32(
-    dictionary,
-    req.heatmapDomain,
-    req.defaultColor,
-    req.stackDepth,
+  const vertexCount = count * VERTS_PER_VOXEL;
+  // 全要素を必ず書くので、使い回しバッファの残留値は残らない
+  const positions = new Float64Array(
+    getBuffer(vertexCount * 3 * 8),
+    0,
+    vertexCount * 3,
   );
+  const colors = new Uint8Array(getBuffer(vertexCount * 4), 0, vertexCount * 4);
+  const elevations = new Float32Array(
+    getBuffer(vertexCount * 4),
+    0,
+    vertexCount,
+  );
+  const startIndices = new Uint32Array(
+    getBuffer((count + 1) * 4),
+    0,
+    count + 1,
+  );
+  const zs = new Uint8Array(getBuffer(count), 0, count);
+  const fMinArr = new Int32Array(getBuffer(count * 4), 0, count);
+  const fMaxArr = new Int32Array(getBuffer(count * 4), 0, count);
+  const xMinArr = new Int32Array(getBuffer(count * 4), 0, count);
+  const xMaxArr = new Int32Array(getBuffer(count * 4), 0, count);
+  const yMinArr = new Int32Array(getBuffer(count * 4), 0, count);
+  const yMaxArr = new Int32Array(getBuffer(count * 4), 0, count);
+  const valueRefs = new Uint32Array(getBuffer(count * 4), 0, count);
+
+  const dictionaryColors = buildDictionaryColors(dictionary, req.heatmapDomain);
+  // 頂点5個ぶんの色をまとめて書くための32bitビュー
+  const colors32 = new Uint32Array(colors.buffer);
+  const colorScratch = new Uint8Array(4);
+  const colorScratch32 = new Uint32Array(colorScratch.buffer);
 
   let i = 0;
   for (const group of data) {
-    const color32 = dictionaryColors32[group.valueRef];
+    const cellColor = dictionaryColors[group.valueRef] ?? req.defaultColor;
+    colorScratch[0] = cellColor.r;
+    colorScratch[1] = cellColor.g;
+    colorScratch[2] = cellColor.b;
+    colorScratch[3] = cellColor.a;
+    const packedColor = colorScratch32[0];
 
     for (const sid of group.spatialIds) {
-      const [fMin, fMax] = rangeOf(sid.f);
-      const [xMin, xMax] = rangeOf(sid.x);
-      const [yMin, yMax] = rangeOf(sid.y);
+      const z = sid.z;
+      const fLo = rangeMin(sid.f);
+      const fHi = rangeMax(sid.f);
+      const xLo = rangeMin(sid.x);
+      const xHi = rangeMax(sid.x);
+      const yLo = rangeMin(sid.y);
+      const yHi = rangeMax(sid.y);
 
-      i = fillCellRange(
-        buffers,
-        i,
-        sid.z,
-        fMin,
-        fMax,
-        xMin,
-        xMax,
-        yMin,
-        yMax,
-        group.valueRef,
-        color32,
-      );
+      const n = 2 ** z;
+      const lonPerTile = 360 / n;
+      const minLon = -180 + lonPerTile * xLo;
+      const maxLon = -180 + lonPerTile * (xHi + 1);
+      const maxLat =
+        (Math.atan(Math.sinh(Math.PI - (yLo / n) * 2 * Math.PI)) * 180) /
+        Math.PI;
+      const minLat =
+        (Math.atan(Math.sinh(Math.PI - ((yHi + 1) / n) * 2 * Math.PI)) * 180) /
+        Math.PI;
+
+      const resolution = 33554432 / n;
+      const altitude = resolution * fLo;
+      const elevation = resolution * (fHi - fLo + 1);
+
+      // voxelToGeometry と同じ頂点順
+      const p = i * VERTS_PER_VOXEL * 3;
+      positions[p] = maxLon;
+      positions[p + 1] = maxLat;
+      positions[p + 2] = altitude;
+      positions[p + 3] = minLon;
+      positions[p + 4] = maxLat;
+      positions[p + 5] = altitude;
+      positions[p + 6] = minLon;
+      positions[p + 7] = minLat;
+      positions[p + 8] = altitude;
+      positions[p + 9] = maxLon;
+      positions[p + 10] = minLat;
+      positions[p + 11] = altitude;
+      positions[p + 12] = maxLon;
+      positions[p + 13] = maxLat;
+      positions[p + 14] = altitude;
+
+      const v = i * VERTS_PER_VOXEL;
+      elevations.fill(elevation, v, v + VERTS_PER_VOXEL);
+      colors32.fill(packedColor, v, v + VERTS_PER_VOXEL);
+
+      startIndices[i] = v;
+      zs[i] = z;
+      fMinArr[i] = fLo;
+      fMaxArr[i] = fHi;
+      xMinArr[i] = xLo;
+      xMaxArr[i] = xHi;
+      yMinArr[i] = yLo;
+      yMaxArr[i] = yHi;
+      valueRefs[i] = group.valueRef;
+      i++;
     }
   }
+  startIndices[count] = vertexCount;
 
   return {
     count,
     positions,
     colors,
-    radii,
+    elevations,
+    startIndices,
     zs,
-    fs,
-    xs,
-    ys,
+    fMin: fMinArr,
+    fMax: fMaxArr,
+    xMin: xMinArr,
+    xMax: xMaxArr,
+    yMin: yMinArr,
+    yMax: yMaxArr,
     valueRefs,
     dictionary,
-    byteLength: tileByteLength({
-      count,
-      positions,
-      colors,
-      radii,
-      zs,
-      fs,
-      xs,
-      ys,
-      valueRefs,
-    }),
+    byteLength:
+      positions.byteLength +
+      colors.byteLength +
+      elevations.byteLength +
+      startIndices.byteLength +
+      zs.byteLength +
+      fMinArr.byteLength +
+      fMaxArr.byteLength +
+      xMinArr.byteLength +
+      xMaxArr.byteLength +
+      yMinArr.byteLength +
+      yMaxArr.byteLength +
+      valueRefs.byteLength,
   };
 }
 
 type RangeColumns = ReturnType<typeof readRangeColumns>;
 
-/**
- * 行 j の f/x/y 範囲を解決する。Max 列が null なら Min と同じ値（単一値扱い）にする。
- */
 function resolveRowRange(
   cols: RangeColumns,
   j: number,
@@ -348,7 +250,6 @@ function resolveRowRange(
   return [fMin, fMax, xMin, xMax, yMin, yMax];
 }
 
-/** Range フォーマットの Arrow バッチから f/x/y の Min/Max 列を読み出す */
 function readRangeColumns(batch: RecordBatch) {
   const fMaxCol = batch.getChild("fMax");
   const xMaxCol = batch.getChild("xMax");
@@ -368,29 +269,42 @@ function readRangeColumns(batch: RecordBatch) {
   };
 }
 
-/**
- * Arrow の Table から直接バイナリを作る（オブジェクトアロケーションをゼロにする）
- *
- * z/fMin/xMin/yMin は Range フォーマットの契約上つねに埋まっている前提で直接読む。
- * fMax/xMax/yMax だけは「範囲を持たない単一値」を null で表すことがあるため、
- * その列自身の null ビットマップを見て未設定なら Min 側と同じ値にフォールバックする。
- */
 export function buildTileBinaryFromArrow(
   table: Table,
-  req: Pick<TileJobRequest, "heatmapDomain" | "defaultColor" | "stackDepth">,
+  req: Pick<TileJobRequest, "heatmapDomain" | "defaultColor">,
 ): TileBinary {
   const batches = table.batches.map(readRangeColumns);
+  const count = table.numRows;
 
-  let count = 0;
-  for (const cols of batches) {
-    for (let j = 0; j < cols.numRows; j++) {
-      const [fMin, fMax, xMin, xMax, yMin, yMax] = resolveRowRange(cols, j);
-      count += (fMax - fMin + 1) * (xMax - xMin + 1) * (yMax - yMin + 1);
-    }
-  }
+  const vertexCount = count * VERTS_PER_VOXEL;
+  const positions = new Float64Array(
+    getBuffer(vertexCount * 3 * 8),
+    0,
+    vertexCount * 3,
+  );
+  const colors = new Uint8Array(getBuffer(vertexCount * 4), 0, vertexCount * 4);
+  const elevations = new Float32Array(
+    getBuffer(vertexCount * 4),
+    0,
+    vertexCount,
+  );
+  const startIndices = new Uint32Array(
+    getBuffer((count + 1) * 4),
+    0,
+    count + 1,
+  );
+  const zs = new Uint8Array(getBuffer(count), 0, count);
+  const fMinArr = new Int32Array(getBuffer(count * 4), 0, count);
+  const fMaxArr = new Int32Array(getBuffer(count * 4), 0, count);
+  const xMinArr = new Int32Array(getBuffer(count * 4), 0, count);
+  const xMaxArr = new Int32Array(getBuffer(count * 4), 0, count);
+  const yMinArr = new Int32Array(getBuffer(count * 4), 0, count);
+  const yMaxArr = new Int32Array(getBuffer(count * 4), 0, count);
+  const valueRefs = new Uint32Array(getBuffer(count * 4), 0, count);
 
-  const buffers = allocateCellBuffers(count);
-  const { positions, colors, radii, zs, fs, xs, ys, valueRefs } = buffers;
+  const colors32 = new Uint32Array(colors.buffer);
+  const colorScratch = new Uint8Array(4);
+  const colorScratch32 = new Uint32Array(colorScratch.buffer);
 
   let i = 0;
   let dictionary: unknown[] = [];
@@ -399,64 +313,107 @@ export function buildTileBinaryFromArrow(
     const cols = batches[batchIndex];
 
     const vColData = batch.getChild("value")?.data[0];
-    const vRefCol = vColData?.dictionary as Vector;
-    // value のインデックス(keys)を取り出す際は offset を加味する必要があります
-    const vKeys = vColData?.values as Uint32Array;
+    const vRefCol = vColData?.dictionary as Vector | undefined;
+    const vKeys = vColData?.values as Uint32Array | undefined;
     const vOffset = vColData?.offset ?? 0;
 
-    // vRefCol.toArray() は数値辞書の場合 Float64Array を返す。TypedArray の
-    // map はオブジェクトを返しても数値に強制変換してしまう(NaN 化)ため、
-    // 通常の配列に変換してから色計算に渡す。
-    dictionary = Array.from(vRefCol.toArray());
-    const dictionaryColors32 = buildDictionaryColors32(
+    if (vRefCol) {
+      dictionary = Array.from(vRefCol.toArray());
+    }
+    const dictionaryColors = buildDictionaryColors(
       dictionary,
       req.heatmapDomain,
-      req.defaultColor,
-      req.stackDepth,
     );
 
     for (let j = 0; j < cols.numRows; j++) {
       const z = cols.zs[j];
-      const [fMin, fMax, xMin, xMax, yMin, yMax] = resolveRowRange(cols, j);
-      const vKey = vKeys[j + vOffset];
+      const [fLo, fHi, xLo, xHi, yLo, yHi] = resolveRowRange(cols, j);
+      const vKey = vKeys ? vKeys[j + vOffset] : 0;
 
-      i = fillCellRange(
-        buffers,
-        i,
-        z,
-        fMin,
-        fMax,
-        xMin,
-        xMax,
-        yMin,
-        yMax,
-        vKey,
-        dictionaryColors32[vKey],
-      );
+      const cellColor = dictionaryColors[vKey] ?? req.defaultColor;
+      colorScratch[0] = cellColor.r;
+      colorScratch[1] = cellColor.g;
+      colorScratch[2] = cellColor.b;
+      colorScratch[3] = cellColor.a;
+      const packedColor = colorScratch32[0];
+
+      const n = 2 ** z;
+      const lonPerTile = 360 / n;
+      const minLon = -180 + lonPerTile * xLo;
+      const maxLon = -180 + lonPerTile * (xHi + 1);
+      const maxLat =
+        (Math.atan(Math.sinh(Math.PI - (yLo / n) * 2 * Math.PI)) * 180) /
+        Math.PI;
+      const minLat =
+        (Math.atan(Math.sinh(Math.PI - ((yHi + 1) / n) * 2 * Math.PI)) * 180) /
+        Math.PI;
+
+      const resolution = 33554432 / n;
+      const altitude = resolution * fLo;
+      const elevation = resolution * (fHi - fLo + 1);
+
+      const p = i * VERTS_PER_VOXEL * 3;
+      positions[p] = maxLon;
+      positions[p + 1] = maxLat;
+      positions[p + 2] = altitude;
+      positions[p + 3] = minLon;
+      positions[p + 4] = maxLat;
+      positions[p + 5] = altitude;
+      positions[p + 6] = minLon;
+      positions[p + 7] = minLat;
+      positions[p + 8] = altitude;
+      positions[p + 9] = maxLon;
+      positions[p + 10] = minLat;
+      positions[p + 11] = altitude;
+      positions[p + 12] = maxLon;
+      positions[p + 13] = maxLat;
+      positions[p + 14] = altitude;
+
+      const v = i * VERTS_PER_VOXEL;
+      elevations.fill(elevation, v, v + VERTS_PER_VOXEL);
+      colors32.fill(packedColor, v, v + VERTS_PER_VOXEL);
+
+      startIndices[i] = v;
+      zs[i] = z;
+      fMinArr[i] = fLo;
+      fMaxArr[i] = fHi;
+      xMinArr[i] = xLo;
+      xMaxArr[i] = xHi;
+      yMinArr[i] = yLo;
+      yMaxArr[i] = yHi;
+      valueRefs[i] = vKey;
+      i++;
     }
   }
+  startIndices[count] = vertexCount;
 
   return {
     count,
     positions,
     colors,
-    radii,
+    elevations,
+    startIndices,
     zs,
-    fs,
-    xs,
-    ys,
+    fMin: fMinArr,
+    fMax: fMaxArr,
+    xMin: xMinArr,
+    xMax: xMaxArr,
+    yMin: yMinArr,
+    yMax: yMaxArr,
     valueRefs,
     dictionary,
-    byteLength: tileByteLength({
-      count,
-      positions,
-      colors,
-      radii,
-      zs,
-      fs,
-      xs,
-      ys,
-      valueRefs,
-    }),
+    byteLength:
+      positions.byteLength +
+      colors.byteLength +
+      elevations.byteLength +
+      startIndices.byteLength +
+      zs.byteLength +
+      fMinArr.byteLength +
+      fMaxArr.byteLength +
+      xMinArr.byteLength +
+      xMaxArr.byteLength +
+      yMinArr.byteLength +
+      yMaxArr.byteLength +
+      valueRefs.byteLength,
   };
 }

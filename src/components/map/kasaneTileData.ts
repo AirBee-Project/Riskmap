@@ -54,23 +54,8 @@ export type MergedQuery = {
   query: QueryNode;
   valueType: TableDataType | undefined;
   maxZoom: number;
-  bufferF: number;
   key: string;
 };
-
-/**
- * 1本の柱に積まれるセル数をクエリとズームから計算
- */
-export function stackDepth(
-  bufferF: number,
-  maxZoom: number,
-  outputZoom: number,
-): number {
-  return Math.max(
-    1,
-    Math.round((2 * bufferF + 1) / 2 ** (maxZoom - outputZoom)),
-  );
-}
 
 function fingerprint(text: string): string {
   let hash = 5381;
@@ -87,7 +72,6 @@ export function createMergedQuery(layers: Layer[]): MergedQuery | null {
     query,
     valueType: mergedValueType(layers),
     maxZoom: Math.max(...layers.map((l) => l.table.max_zoom_level)),
-    bufferF: Math.max(...layers.map((l) => l.buffer.f)),
     key: fingerprint(JSON.stringify(query)),
   };
 }
@@ -139,7 +123,6 @@ function buildJobRequest(
     body,
     heatmapDomain: heatmapDomainFor(merged.valueType),
     defaultColor: KASANE_COLOR,
-    stackDepth: stackDepth(merged.bufferF, merged.maxZoom, outputZoom),
     traceparent,
   };
 }
