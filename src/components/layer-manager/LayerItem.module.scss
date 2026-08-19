@@ -160,17 +160,23 @@
   width: 100%;
   padding: 0.4rem;
   border: 1px solid #e3e6ea;
-  border-radius: 0.35rem;
+  border-radius: 999px;
   background: #ffffff;
   color: #374151;
   font-size: 0.75rem;
   font-family: inherit;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition: border-color 0.15s;
 
-  &:hover {
-    background: rgba(9, 107, 99, 0.06);
+  &:hover:not(:disabled) {
     border-color: #096b63;
+  }
+
+  &:disabled {
+    background: #f3f4f6;
+    border-color: #e5e7eb;
+    color: #9ca3af;
+    cursor: default;
   }
 }
 

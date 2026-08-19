@@ -1,9 +1,12 @@
+import { epochNow, isTraceEnabled, type Segment } from "../tracing/tileTrace";
 import type {
   KasaneWorkerInput,
   KasaneWorkerOutput,
   TileBinary,
   TileJobRequest,
 } from "./kasaneWorkerProtocol";
+
+export type TileJobResult = { tile: TileBinary; segments: Segment[] };
 
 export class KasaneHttpError extends Error {
   readonly status: number;
@@ -15,17 +18,20 @@ export class KasaneHttpError extends Error {
 }
 
 type WorkerSlot = {
+  id: number;
   worker: Worker;
   /** 未完了のジョブ数 */
   load: number;
 };
 
 type PendingJob = {
-  resolve: (tile: TileBinary) => void;
+  resolve: (result: TileJobResult) => void;
   reject: (error: Error) => void;
   worker: WorkerSlot;
   onAbort?: () => void;
   signal?: AbortSignal;
+  /** トレース無効時は計測する意味がないので作らない */
+  dispatchSegment?: Segment;
 };
 
 function createWorker(): Worker {
@@ -41,26 +47,42 @@ function createWorker(): Worker {
 export class KasaneWorkerPool {
   private readonly slots: WorkerSlot[];
   private readonly jobs = new Map<number, PendingJob>();
+  private readonly tileWorkers = new WeakMap<TileBinary, number>();
   private nextJobId = 1;
 
   constructor(size: number) {
-    this.slots = Array.from({ length: size }, () => {
-      const slot: WorkerSlot = { worker: createWorker(), load: 0 };
+    this.slots = Array.from({ length: size }, (_, i) => {
+      const slot: WorkerSlot = { id: i, worker: createWorker(), load: 0 };
       slot.worker.onmessage = (e: MessageEvent<KasaneWorkerOutput>) =>
-        this.handleMessage(e.data);
+        this.handleMessage(e.data, slot.id);
       return slot;
     });
   }
 
-  private handleMessage(msg: KasaneWorkerOutput) {
+  getWorkerIdForTile(tile: TileBinary): number | undefined {
+    return this.tileWorkers.get(tile);
+  }
+
+  private handleMessage(msg: KasaneWorkerOutput, workerId: number) {
     const job = this.jobs.get(msg.jobId);
     if (!job) return;
     this.finish(msg.jobId, job);
 
     switch (msg.type) {
-      case "TILE_RESULT":
-        job.resolve(msg.payload);
+      case "TILE_RESULT": {
+        this.tileWorkers.set(msg.payload, workerId);
+        let segments: Segment[] = [];
+        if (isTraceEnabled()) {
+          const mainReceived = epochNow();
+          segments = [
+            ...(job.dispatchSegment ? [job.dispatchSegment] : []),
+            ...msg.segments,
+            { id: "main_received", start: mainReceived, end: mainReceived },
+          ];
+        }
+        job.resolve({ tile: msg.payload, segments });
         break;
+      }
       case "TILE_ABORTED":
         job.reject(new DOMException("Aborted", "AbortError"));
         break;
@@ -90,8 +112,8 @@ export class KasaneWorkerPool {
     return best;
   }
 
-  run(payload: TileJobRequest, signal?: AbortSignal): Promise<TileBinary> {
-    return new Promise<TileBinary>((resolve, reject) => {
+  run(payload: TileJobRequest, signal?: AbortSignal): Promise<TileJobResult> {
+    return new Promise<TileJobResult>((resolve, reject) => {
       if (signal?.aborted) {
         reject(new DOMException("Aborted", "AbortError"));
         return;
@@ -101,7 +123,22 @@ export class KasaneWorkerPool {
       const slot = this.leastLoadedSlot();
       slot.load++;
 
-      const job: PendingJob = { resolve, reject, worker: slot, signal };
+      let dispatchSegment: Segment | undefined;
+      if (isTraceEnabled()) {
+        const dispatchAt = epochNow();
+        dispatchSegment = {
+          id: "dispatch",
+          start: dispatchAt,
+          end: dispatchAt,
+        };
+      }
+      const job: PendingJob = {
+        resolve,
+        reject,
+        worker: slot,
+        signal,
+        dispatchSegment,
+      };
 
       if (signal) {
         job.onAbort = () => {
@@ -128,6 +165,19 @@ export class KasaneWorkerPool {
       slot.worker.terminate();
     }
     this.jobs.clear();
+  }
+
+  release(buffers: ArrayBuffer[], workerId?: number) {
+    if (buffers.length === 0) return;
+    const slot =
+      workerId !== undefined
+        ? this.slots.find((s) => s.id === workerId)
+        : this.leastLoadedSlot();
+
+    if (slot) {
+      const msg: KasaneWorkerInput = { type: "RELEASE_BUFFERS", buffers };
+      slot.worker.postMessage(msg, buffers);
+    }
   }
 }
 

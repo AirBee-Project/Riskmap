@@ -1,18 +1,25 @@
+import type { Segment } from "../tracing/tileTrace";
 import type { RGBAColor } from "../types/geometry/color";
 
-/** ScatterplotLayer の binary attributes にそのまま渡せる形 */
+/** rangeId 1件 = 押し出しボクセル1個（頂点5個の閉じたリング） */
 export type TileBinary = {
   count: number;
-  /** count × 3 (lon, lat, altitude) */
+  /** count × 5頂点 × 3 (lon, lat, altitude) */
   positions: Float64Array;
-  /** count × 4 (RGBA) */
+  /** count × 5頂点 × 4 (RGBA)。binary では頂点ごとに必要 */
   colors: Uint8Array;
-  /** count（メートル） */
-  radii: Float32Array;
+  /** count × 5頂点。高さ(m) */
+  elevations: Float32Array;
+  /** 各ボクセルの開始頂点index。count+1個 */
+  startIndices: Uint32Array;
+  /** ツールチップ用の空間ID範囲 */
   zs: Uint8Array;
-  fs: Int32Array;
-  xs: Int32Array;
-  ys: Int32Array;
+  fMin: Int32Array;
+  fMax: Int32Array;
+  xMin: Uint32Array;
+  xMax: Uint32Array;
+  yMin: Uint32Array;
+  yMax: Uint32Array;
   valueRefs: Uint32Array;
   dictionary: unknown[];
   /** deck.gl の maxCacheByteSize が参照する */
@@ -27,15 +34,23 @@ export type TileJobRequest = {
   /** null なら defaultColor 固定 */
   heatmapDomain: [number, number] | null;
   defaultColor: RGBAColor;
-  stackDepth: number;
+  /** W3C Trace Context。Kasane 側の分散トレースに連結するため fetch にそのまま付与する */
+  traceparent: string;
 };
 
 export type KasaneWorkerInput =
   | { type: "FETCH_TILE"; jobId: number; payload: TileJobRequest }
-  | { type: "CANCEL"; jobId: number };
+  | { type: "CANCEL"; jobId: number }
+  | { type: "RELEASE_BUFFERS"; buffers: ArrayBuffer[] };
 
 export type KasaneWorkerOutput =
-  | { type: "TILE_RESULT"; jobId: number; payload: TileBinary }
+  | {
+      type: "TILE_RESULT";
+      jobId: number;
+      payload: TileBinary;
+      /** trigger→paint のトレース内訳。Worker 内で計測できた区間だけが積まれる */
+      segments: Segment[];
+    }
   | {
       type: "TILE_ERROR";
       jobId: number;
@@ -49,13 +64,22 @@ export function tileTransferables(tile: TileBinary): Transferable[] {
   return [
     tile.positions.buffer,
     tile.colors.buffer,
-    tile.radii.buffer,
+    tile.elevations.buffer,
+    tile.startIndices.buffer,
     tile.zs.buffer,
-    tile.fs.buffer,
-    tile.xs.buffer,
-    tile.ys.buffer,
+    tile.fMin.buffer,
+    tile.fMax.buffer,
+    tile.xMin.buffer,
+    tile.xMax.buffer,
+    tile.yMin.buffer,
+    tile.yMax.buffer,
     tile.valueRefs.buffer,
   ];
+}
+
+/** voxelToIdString と同じ表記。範囲は min:max、単一値はそのまま */
+function axisRange(min: number, max: number): string {
+  return min === max ? String(min) : `${min}:${max}`;
 }
 
 export function voxelInfoAt(
@@ -63,8 +87,11 @@ export function voxelInfoAt(
   index: number,
 ): { voxelId: string; value: unknown } | null {
   if (index < 0 || index >= tile.count) return null;
+  const f = axisRange(tile.fMin[index], tile.fMax[index]);
+  const x = axisRange(tile.xMin[index], tile.xMax[index]);
+  const y = axisRange(tile.yMin[index], tile.yMax[index]);
   return {
-    voxelId: `${tile.zs[index]}/${tile.fs[index]}/${tile.xs[index]}/${tile.ys[index]}`,
+    voxelId: `${tile.zs[index]}/${f}/${x}/${y}`,
     value: tile.dictionary[tile.valueRefs[index]],
   };
 }
@@ -73,11 +100,15 @@ export const EMPTY_TILE: TileBinary = {
   count: 0,
   positions: new Float64Array(0),
   colors: new Uint8Array(0),
-  radii: new Float32Array(0),
+  elevations: new Float32Array(0),
+  startIndices: new Uint32Array(1),
   zs: new Uint8Array(0),
-  fs: new Int32Array(0),
-  xs: new Int32Array(0),
-  ys: new Int32Array(0),
+  fMin: new Int32Array(0),
+  fMax: new Int32Array(0),
+  xMin: new Uint32Array(0),
+  xMax: new Uint32Array(0),
+  yMin: new Uint32Array(0),
+  yMax: new Uint32Array(0),
   valueRefs: new Uint32Array(0),
   dictionary: [],
   byteLength: 0,
