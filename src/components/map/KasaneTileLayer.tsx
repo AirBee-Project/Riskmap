@@ -1,10 +1,37 @@
-import { TileLayer } from "@deck.gl/geo-layers";
+import { TileLayer, _Tileset2D as Tileset2D } from "@deck.gl/geo-layers";
 import { useCallback, useMemo, useRef } from "react";
 import { useLayerStore } from "../../stores/layerStore";
 import { useSpatialIdGroupStore } from "../../stores/spatialIdGroupStores";
 import type { TileBinary } from "../../workers/kasaneWorkerProtocol";
 import { createVoxelLayer } from "./kasaneSublayers";
 import { createMergedQuery, fetchTileDataForLayer } from "./kasaneTileData";
+
+class CenterFirstTileset extends Tileset2D {
+  getTileIndices(opts: Parameters<Tileset2D["getTileIndices"]>[0]) {
+    const indices = super.getTileIndices(opts);
+    const { longitude, latitude } = opts.viewport as Partial<{
+      longitude: number;
+      latitude: number;
+    }>;
+    if (longitude === undefined || latitude === undefined) return indices;
+
+    const latRad = (latitude * Math.PI) / 180;
+    const xFraction = (longitude + 180) / 360;
+    const yFraction =
+      (1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2;
+
+    const distanceFromCenter = (index: { x: number; y: number; z: number }) => {
+      const n = 2 ** index.z;
+      const dx = index.x + 0.5 - xFraction * n;
+      const dy = index.y + 0.5 - yFraction * n;
+      return dx * dx + dy * dy;
+    };
+
+    return indices.sort(
+      (a, b) => distanceFromCenter(a) - distanceFromCenter(b),
+    );
+  }
+}
 
 const QUERY_ZOOM_OFFSET = 0;
 
@@ -52,6 +79,7 @@ export function useKasaneTileLayer() {
         zoomOffset: QUERY_ZOOM_OFFSET,
         zRange: Z_RANGE,
         tileSize: 256,
+        TilesetClass: CenterFirstTileset,
         maxCacheByteSize: MAX_CACHE_BYTES,
         maxRequests: 20,
         pickable,

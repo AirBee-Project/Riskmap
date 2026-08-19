@@ -173,3 +173,28 @@ describe("バッファ再利用", () => {
     }
   });
 });
+
+describe("_normalize:false の前提", () => {
+  const req = { heatmapDomain: HEATMAP_DOMAIN, defaultColor: DEFAULT_COLOR };
+
+  it('リングは反時計回り(CCW)。_windingOrder:"CCW" と一致していること', () => {
+    const tile = buildTileBinary(response, req);
+    for (let i = 0; i < tile.count; i++) {
+      let sum = 0;
+      for (let p = 0; p < 4; p++) {
+        const a = i * 15 + p * 3;
+        const b = i * 15 + (p + 1) * 3;
+        sum +=
+          tile.positions[a] * tile.positions[b + 1] -
+          tile.positions[b] * tile.positions[a + 1];
+      }
+      expect(sum).toBeGreaterThan(0);
+    }
+  });
+
+  it("末尾の番兵がある。tesselator が instanceCount に使う", () => {
+    const tile = buildTileBinary(response, req);
+    expect(tile.startIndices.length).toBe(tile.count + 1);
+    expect(tile.startIndices[tile.count]).toBe(tile.count * 5);
+  });
+});

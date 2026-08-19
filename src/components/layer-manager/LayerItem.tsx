@@ -53,6 +53,16 @@ export default function LayerItem({ layer }: LayerItemProps) {
 
   const title = layer.table.description || layer.table.name;
 
+  const isDirty =
+    toNumber(buffer.x, 0) !== layer.buffer.x ||
+    toNumber(buffer.y, 0) !== layer.buffer.y ||
+    toNumber(buffer.f, 0) !== layer.buffer.f ||
+    toNumber(min, COLOR_SCALE_MIN) !== layer.numericScale.min ||
+    toNumber(max, COLOR_SCALE_MAX) !== layer.numericScale.max ||
+    Object.entries(enumValues).some(
+      ([key, value]) => toNumber(value, 0) !== layer.enumScale.values[key],
+    );
+
   const handleSave = () => {
     updateLayer(layer.id, {
       buffer: {
@@ -161,8 +171,9 @@ export default function LayerItem({ layer }: LayerItemProps) {
             type="button"
             className={styles.saveButton}
             onClick={handleSave}
+            disabled={!isDirty}
           >
-            変更を保存
+            マップに反映
           </button>
         </div>
       )}
