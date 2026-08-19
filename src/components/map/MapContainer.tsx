@@ -5,6 +5,7 @@ import { Map as MapGL } from "react-map-gl/maplibre";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useMapStore } from "../../stores/mapStore";
 import { useSpatialIdGroupStore } from "../../stores/spatialIdGroupStores";
+import { flushPendingPaints } from "../../tracing/tileTrace";
 import { useKasaneTileLayer } from "./KasaneTileLayer";
 import { pickedVoxelInfo } from "./kasaneSublayers";
 import { createPlateauLayer } from "./plateauLayer";
@@ -96,6 +97,7 @@ export default function MapContainer() {
       useDevicePixels={false}
       style={{ width: "100vw", height: "100vh" }}
       layers={layers}
+      onAfterRender={flushPendingPaints}
       onHover={(info) => {
         if (!pickable) {
           hoveredVoxelIdRef.current = null;

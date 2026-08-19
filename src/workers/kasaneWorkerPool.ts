@@ -1,9 +1,12 @@
+import { epochNow, isTraceEnabled, type Segment } from "../tracing/tileTrace";
 import type {
   KasaneWorkerInput,
   KasaneWorkerOutput,
   TileBinary,
   TileJobRequest,
 } from "./kasaneWorkerProtocol";
+
+export type TileJobResult = { tile: TileBinary; segments: Segment[] };
 
 export class KasaneHttpError extends Error {
   readonly status: number;
@@ -22,11 +25,13 @@ type WorkerSlot = {
 };
 
 type PendingJob = {
-  resolve: (tile: TileBinary) => void;
+  resolve: (result: TileJobResult) => void;
   reject: (error: Error) => void;
   worker: WorkerSlot;
   onAbort?: () => void;
   signal?: AbortSignal;
+  /** トレース無効時は計測する意味がないので作らない */
+  dispatchSegment?: Segment;
 };
 
 function createWorker(): Worker {
@@ -64,10 +69,20 @@ export class KasaneWorkerPool {
     this.finish(msg.jobId, job);
 
     switch (msg.type) {
-      case "TILE_RESULT":
+      case "TILE_RESULT": {
         this.tileWorkers.set(msg.payload, workerId);
-        job.resolve(msg.payload);
+        let segments: Segment[] = [];
+        if (isTraceEnabled()) {
+          const mainReceived = epochNow();
+          segments = [
+            ...(job.dispatchSegment ? [job.dispatchSegment] : []),
+            ...msg.segments,
+            { id: "main_received", start: mainReceived, end: mainReceived },
+          ];
+        }
+        job.resolve({ tile: msg.payload, segments });
         break;
+      }
       case "TILE_ABORTED":
         job.reject(new DOMException("Aborted", "AbortError"));
         break;
@@ -97,8 +112,8 @@ export class KasaneWorkerPool {
     return best;
   }
 
-  run(payload: TileJobRequest, signal?: AbortSignal): Promise<TileBinary> {
-    return new Promise<TileBinary>((resolve, reject) => {
+  run(payload: TileJobRequest, signal?: AbortSignal): Promise<TileJobResult> {
+    return new Promise<TileJobResult>((resolve, reject) => {
       if (signal?.aborted) {
         reject(new DOMException("Aborted", "AbortError"));
         return;
@@ -108,7 +123,22 @@ export class KasaneWorkerPool {
       const slot = this.leastLoadedSlot();
       slot.load++;
 
-      const job: PendingJob = { resolve, reject, worker: slot, signal };
+      let dispatchSegment: Segment | undefined;
+      if (isTraceEnabled()) {
+        const dispatchAt = epochNow();
+        dispatchSegment = {
+          id: "dispatch",
+          start: dispatchAt,
+          end: dispatchAt,
+        };
+      }
+      const job: PendingJob = {
+        resolve,
+        reject,
+        worker: slot,
+        signal,
+        dispatchSegment,
+      };
 
       if (signal) {
         job.onAbort = () => {

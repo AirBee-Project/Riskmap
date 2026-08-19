@@ -1,4 +1,12 @@
 import {
+  epochNow,
+  isTraceEnabled,
+  mark,
+  pushNetworkSegments,
+  type Segment,
+  traced,
+} from "../tracing/tileTrace";
+import {
   type KasaneWorkerInput,
   type KasaneWorkerOutput,
   type TileJobRequest,
@@ -13,7 +21,11 @@ import {
 /**
  * タイル1枚の fetch → JSON.parse → ジオメトリ計算 を Worker 内で完結させ、
  * 結果だけを Transferable で返す。メインスレッドは巨大な JSON を触らない。
+ * トレース計測の追加方法は docs/trace.md 参照。
  */
+
+// パン中は同一URLへの同時fetchが多く、Resource Timingバッファがすぐ溢れるため広めに確保
+performance.setResourceTimingBufferSize?.(300);
 
 const controllers = new Map<number, AbortController>();
 
@@ -29,16 +41,25 @@ async function runTileJob(jobId: number, req: TileJobRequest) {
   const controller = new AbortController();
   controllers.set(jobId, controller);
 
+  const segments: Segment[] = [];
+  mark(segments, "worker_received");
+
   try {
+    const traceOn = isTraceEnabled();
+    const fetchStartRaw = traceOn ? performance.now() : 0;
+    const fetchStart = traceOn ? epochNow() : 0;
     const res = await fetch(req.url, {
       method: "POST",
       signal: controller.signal,
       headers: {
         Authorization: `Bearer ${req.token}`,
         "Content-Type": "application/json",
+        traceparent: req.traceparent,
       },
       body: JSON.stringify(req.body),
     });
+    const responseReceivedRaw = traceOn ? performance.now() : 0;
+    const responseReceived = traceOn ? epochNow() : 0;
 
     if (!res.ok) {
       post({
@@ -50,10 +71,37 @@ async function runTileJob(jobId: number, req: TileJobRequest) {
       return;
     }
 
-    const json = (await res.json()) as RawResponse;
-    const tile = buildTileBinary(json, req);
+    if (traceOn) {
+      // DNS/TCP/TLS/TTFB の内訳が取れなければ、代わりに粒度の粗い1区間を積む
+      const gotNetworkDetail = pushNetworkSegments(
+        segments,
+        req.url,
+        fetchStartRaw,
+        responseReceivedRaw,
+      );
+      if (!gotNetworkDetail) {
+        segments.push({
+          id: "fetch_ttfb",
+          start: fetchStart,
+          end: responseReceived,
+        });
+      }
+    }
+
+    // res.json() だと body 受信と JSON.parse を分離計測できないため手動で分ける
+    const text = await traced(segments, "body_download", () => res.text());
+    const json = await traced(
+      segments,
+      "json_parse",
+      () => JSON.parse(text) as RawResponse,
+    );
+    const tile = await traced(segments, "decode", () =>
+      buildTileBinary(json, req),
+    );
+    mark(segments, "worker_posted");
+
     post(
-      { type: "TILE_RESULT", jobId, payload: tile },
+      { type: "TILE_RESULT", jobId, payload: tile, segments },
       tileTransferables(tile),
     );
   } catch (error) {
