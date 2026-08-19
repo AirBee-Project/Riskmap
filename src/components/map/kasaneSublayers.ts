@@ -1,6 +1,8 @@
 import { ScatterplotLayer } from "@deck.gl/layers";
+import { getKasaneWorkerPool } from "../../workers/kasaneWorkerPool";
 import {
   type TileBinary,
+  tileTransferables,
   voxelInfoAt,
 } from "../../workers/kasaneWorkerProtocol";
 
@@ -17,8 +19,26 @@ type TileScatterData = {
     getFillColor: { value: Uint8Array; size: number };
     getRadius: { value: Float32Array; size: number };
   };
-  payload: TileBinary;
+  payload: TileBinary | null;
 };
+
+class PooledScatterplotLayer<
+  ExtraPropsT extends Record<string, unknown> = Record<string, unknown>,
+> extends ScatterplotLayer<ExtraPropsT> {
+  finalizeState(
+    context: Parameters<ScatterplotLayer<ExtraPropsT>["finalizeState"]>[0],
+  ) {
+    super.finalizeState(context);
+    const data = this.props.data as unknown as TileScatterData;
+    if (data?.payload && data.payload.count > 0) {
+      const buffers = tileTransferables(data.payload) as ArrayBuffer[];
+      const workerId = getKasaneWorkerPool().getWorkerIdForTile(data.payload);
+      getKasaneWorkerPool().release(buffers, workerId);
+      // メインスレッドでバッファが Detach されるため、picking 時の Use-After-Transfer を防ぐ
+      data.payload = null;
+    }
+  }
+}
 
 export function createScatterLayer(
   id: string,
@@ -35,7 +55,7 @@ export function createScatterLayer(
     payload: tile,
   };
 
-  return new ScatterplotLayer({
+  return new PooledScatterplotLayer({
     id: `${id}-scatter`,
     data: data as unknown as ScatterplotLayer["props"]["data"],
     radiusMinPixels: 1,
