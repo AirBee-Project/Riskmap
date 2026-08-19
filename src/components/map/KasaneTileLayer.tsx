@@ -3,7 +3,7 @@ import { useCallback, useMemo, useRef } from "react";
 import { useLayerStore } from "../../stores/layerStore";
 import { useSpatialIdGroupStore } from "../../stores/spatialIdGroupStores";
 import type { TileBinary } from "../../workers/kasaneWorkerProtocol";
-import { createScatterLayer } from "./kasaneSublayers";
+import { createVoxelLayer } from "./kasaneSublayers";
 import { createMergedQuery, fetchTileDataForLayer } from "./kasaneTileData";
 
 const QUERY_ZOOM_OFFSET = 0;
@@ -70,11 +70,7 @@ export function useKasaneTileLayer() {
         renderSubLayers: (props) => {
           const tileData = props.data as TileBinary | null;
           if (!tileData || tileData.count === 0) return null;
-          return createScatterLayer(
-            props.id,
-            tileData,
-            Boolean(props.pickable),
-          );
+          return createVoxelLayer(props.id, tileData, Boolean(props.pickable));
         },
 
         updateTriggers: {
