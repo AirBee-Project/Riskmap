@@ -1,3 +1,4 @@
+import { tableFromIPC } from "apache-arrow";
 import {
   epochNow,
   isTraceEnabled,
@@ -9,10 +10,15 @@ import {
 import {
   type KasaneWorkerInput,
   type KasaneWorkerOutput,
+  type TileBinary,
   type TileJobRequest,
   tileTransferables,
 } from "./kasaneWorkerProtocol";
-import { buildTileBinary, type RawResponse } from "./tileBinary";
+import {
+  buildTileBinary,
+  buildTileBinaryFromArrow,
+  type RawResponse,
+} from "./tileBinary";
 
 /**
  * タイル1枚の fetch → JSON.parse → ジオメトリ計算 を Worker 内で完結させ、
@@ -50,6 +56,7 @@ async function runTileJob(jobId: number, req: TileJobRequest) {
       headers: {
         Authorization: `Bearer ${req.token}`,
         "Content-Type": "application/json",
+        Accept: "application/vnd.apache.arrow.stream, application/json",
         traceparent: req.traceparent,
       },
       body: JSON.stringify(req.body),
@@ -84,16 +91,27 @@ async function runTileJob(jobId: number, req: TileJobRequest) {
       }
     }
 
-    // res.json() だと body 受信と JSON.parse を分離計測できないため手動で分ける
-    const text = await traced(segments, "body_download", () => res.text());
-    const json = await traced(
-      segments,
-      "json_parse",
-      () => JSON.parse(text) as RawResponse,
-    );
-    const tile = await traced(segments, "decode", () =>
-      buildTileBinary(json, req),
-    );
+    const contentType = res.headers.get("Content-Type") || "";
+    let tile: TileBinary;
+    if (contentType.includes("apache.arrow.stream")) {
+      const buffer = await traced(segments, "body_download", () =>
+        res.arrayBuffer(),
+      );
+      const table = await traced(segments, "arrow_parse", () =>
+        tableFromIPC(buffer),
+      );
+      tile = await traced(segments, "decode", () =>
+        buildTileBinaryFromArrow(table, req),
+      );
+    } else {
+      const text = await traced(segments, "body_download", () => res.text());
+      const json = await traced(
+        segments,
+        "json_parse",
+        () => JSON.parse(text) as RawResponse,
+      );
+      tile = await traced(segments, "decode", () => buildTileBinary(json, req));
+    }
     mark(segments, "worker_posted");
 
     post(
