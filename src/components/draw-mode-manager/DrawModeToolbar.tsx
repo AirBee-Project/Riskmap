@@ -1,11 +1,9 @@
 import {
-  IconEraser,
   IconMapCog,
   IconPointer,
   IconView360Number,
 } from "@tabler/icons-react";
 import { useState } from "react";
-import { useLayerStore } from "../../stores/layerStore";
 import { useMapStore } from "../../stores/mapStore";
 import { useSpatialIdGroupStore } from "../../stores/spatialIdGroupStores";
 import DrawModeButton from "./DrawModeButton";
@@ -39,11 +37,6 @@ export default function DrawModeToolbar({
             icon={IconView360Number}
             isActive={isAutoRotating}
             onClick={toggleAutoRotation}
-          />
-          <DrawModeButton
-            icon={IconEraser}
-            isActive={false}
-            onClick={() => useLayerStore.getState().incrementCacheRevision()}
           />
         </>
       )}
