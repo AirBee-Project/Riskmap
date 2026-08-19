@@ -93,7 +93,7 @@ export function useKasaneTileLayer() {
             merged,
             incrementLoading,
             decrementLoading,
-          ),
+          ) as unknown as Promise<TileBinary>,
 
         renderSubLayers: (props) => {
           const tileData = props.data as TileBinary | null;

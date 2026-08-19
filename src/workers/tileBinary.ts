@@ -1,14 +1,7 @@
 import type { RecordBatch, Table, Vector } from "apache-arrow";
 import type { RGBAColor } from "../types/geometry/color";
 import { createHeatmapColorScale } from "../utils/color/heatmap";
-import {
-  EMPTY_TILE,
-  type TileBinary,
-  type TileJobRequest,
-} from "./kasaneWorkerProtocol";
-
-/** 1ボクセル＝閉じたリング（最後の頂点は最初と同じ） */
-const VERTS_PER_VOXEL = 5;
+import type { TileBinary, TileJobRequest } from "./kasaneWorkerProtocol";
 
 export type RawSpatialId = {
   z: number;
@@ -56,7 +49,8 @@ function nextPowerOf2(n: number): number {
 }
 
 export function releaseBuffers(buffers: ArrayBuffer[]) {
-  for (const buf of buffers) {
+  const uniqueBuffers = new Set(buffers);
+  for (const buf of uniqueBuffers) {
     if (currentPoolBytes + buf.byteLength > MAX_POOL_BYTES) {
       // 上限を超える分はプールせず破棄（GCに任せる）
       continue;
@@ -98,11 +92,8 @@ export function clearBufferPool() {
 // -----------------------------------------------------------------------------
 
 type CellBuffers = {
-  positions: Float64Array;
   colors: Uint8Array;
   colors32: Uint32Array;
-  elevations: Float32Array;
-  startIndices: Uint32Array;
   zs: Uint8Array;
   fMin: Int32Array;
   fMax: Int32Array;
@@ -114,24 +105,8 @@ type CellBuffers = {
 };
 
 function allocateCellBuffers(count: number): CellBuffers {
-  const vertexCount = count * VERTS_PER_VOXEL;
-  const positions = new Float64Array(
-    getBuffer(vertexCount * 3 * 8),
-    0,
-    vertexCount * 3,
-  );
-  const colors = new Uint8Array(getBuffer(vertexCount * 4), 0, vertexCount * 4);
+  const colors = new Uint8Array(getBuffer(count * 4), 0, count * 4);
   const colors32 = new Uint32Array(colors.buffer);
-  const elevations = new Float32Array(
-    getBuffer(vertexCount * 4),
-    0,
-    vertexCount,
-  );
-  const startIndices = new Uint32Array(
-    getBuffer((count + 1) * 4),
-    0,
-    count + 1,
-  );
   const zs = new Uint8Array(getBuffer(count), 0, count);
   const fMin = new Int32Array(getBuffer(count * 4), 0, count);
   const fMax = new Int32Array(getBuffer(count * 4), 0, count);
@@ -142,11 +117,8 @@ function allocateCellBuffers(count: number): CellBuffers {
   const valueRefs = new Uint32Array(getBuffer(count * 4), 0, count);
 
   return {
-    positions,
     colors,
     colors32,
-    elevations,
-    startIndices,
     zs,
     fMin,
     fMax,
@@ -160,10 +132,7 @@ function allocateCellBuffers(count: number): CellBuffers {
 
 function calculateByteLength(buffers: CellBuffers): number {
   return (
-    buffers.positions.byteLength +
     buffers.colors.byteLength +
-    buffers.elevations.byteLength +
-    buffers.startIndices.byteLength +
     buffers.zs.byteLength +
     buffers.fMin.byteLength +
     buffers.fMax.byteLength +
@@ -188,42 +157,7 @@ function writeCellGeometry(
   packedColor: number,
   valueRef: number,
 ) {
-  const n = 2 ** z;
-  const lonPerTile = 360 / n;
-  const minLon = -180 + lonPerTile * xLo;
-  const maxLon = -180 + lonPerTile * (xHi + 1);
-  const maxLat =
-    (Math.atan(Math.sinh(Math.PI - (yLo / n) * 2 * Math.PI)) * 180) / Math.PI;
-  const minLat =
-    (Math.atan(Math.sinh(Math.PI - ((yHi + 1) / n) * 2 * Math.PI)) * 180) /
-    Math.PI;
-
-  const resolution = 33554432 / n;
-  const altitude = resolution * fLo;
-  const elevation = resolution * (fHi - fLo + 1);
-
-  const p = i * VERTS_PER_VOXEL * 3;
-  buffers.positions[p] = maxLon;
-  buffers.positions[p + 1] = maxLat;
-  buffers.positions[p + 2] = altitude;
-  buffers.positions[p + 3] = minLon;
-  buffers.positions[p + 4] = maxLat;
-  buffers.positions[p + 5] = altitude;
-  buffers.positions[p + 6] = minLon;
-  buffers.positions[p + 7] = minLat;
-  buffers.positions[p + 8] = altitude;
-  buffers.positions[p + 9] = maxLon;
-  buffers.positions[p + 10] = minLat;
-  buffers.positions[p + 11] = altitude;
-  buffers.positions[p + 12] = maxLon;
-  buffers.positions[p + 13] = maxLat;
-  buffers.positions[p + 14] = altitude;
-
-  const v = i * VERTS_PER_VOXEL;
-  buffers.elevations.fill(elevation, v, v + VERTS_PER_VOXEL);
-  buffers.colors32.fill(packedColor, v, v + VERTS_PER_VOXEL);
-
-  buffers.startIndices[i] = v;
+  buffers.colors32[i] = packedColor;
   buffers.zs[i] = z;
   buffers.fMin[i] = fLo;
   buffers.fMax[i] = fHi;
@@ -242,7 +176,7 @@ function writeCellGeometry(
 export function buildTileBinary(
   json: RawResponse,
   req: Pick<TileJobRequest, "heatmapDomain" | "defaultColor">,
-): TileBinary {
+): TileBinary | null {
   const dictionary = json.dictionary ?? [];
   const data = json.data ?? [];
 
@@ -251,7 +185,7 @@ export function buildTileBinary(
     count += group.spatialIds.length;
   }
 
-  if (count === 0) return EMPTY_TILE;
+  if (count === 0) return null;
 
   const buffers = allocateCellBuffers(count);
   const dictionaryColors = buildDictionaryColors(dictionary, req.heatmapDomain);
@@ -285,8 +219,6 @@ export function buildTileBinary(
       i++;
     }
   }
-  buffers.startIndices[count] = count * VERTS_PER_VOXEL;
-
   const { colors32, ...restBuffers } = buffers;
   return {
     count,
@@ -346,11 +278,11 @@ function readRangeColumns(batch: RecordBatch) {
 export function buildTileBinaryFromArrow(
   table: Table,
   req: Pick<TileJobRequest, "heatmapDomain" | "defaultColor">,
-): TileBinary {
+): TileBinary | null {
   const batches = table.batches.map(readRangeColumns);
   const count = table.numRows;
 
-  if (count === 0) return EMPTY_TILE;
+  if (count === 0) return null;
 
   const buffers = allocateCellBuffers(count);
   const colorScratch = new Uint8Array(4);
@@ -405,8 +337,6 @@ export function buildTileBinaryFromArrow(
       i++;
     }
   }
-  buffers.startIndices[count] = count * VERTS_PER_VOXEL;
-
   const { colors32, ...restBuffers } = buffers;
   return {
     count,

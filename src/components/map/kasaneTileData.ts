@@ -29,10 +29,9 @@ import {
   getKasaneWorkerPool,
   KasaneHttpError,
 } from "../../workers/kasaneWorkerPool";
-import {
-  EMPTY_TILE,
-  type TileBinary,
-  type TileJobRequest,
+import type {
+  TileBinary,
+  TileJobRequest,
 } from "../../workers/kasaneWorkerProtocol";
 import { KASANE_COLOR } from "./kasaneSublayers";
 
@@ -127,7 +126,7 @@ function buildJobRequest(
   };
 }
 
-type TimedTileResult = { tile: TileBinary; segments: Segment[] };
+type TimedTileResult = { tile: TileBinary | null; segments: Segment[] };
 
 /** 401 のときだけトークンを取り直して1回再送する。segments は両試行分を1つの配列に積む */
 async function requestTile(
@@ -140,14 +139,14 @@ async function requestTile(
   const pool = getKasaneWorkerPool();
   const segments: Segment[] = [];
 
-  async function attempt(): Promise<TileBinary> {
+  async function attempt(): Promise<TileBinary | null> {
     const token = await traced(segments, "auth", () => ensureToken());
     const result = await pool.run(
       buildJobRequest(merged, rangeId, outputZoom, token, traceparent),
       signal,
     );
     segments.push(...result.segments);
-    return result.tile;
+    return result.payload;
   }
 
   try {
@@ -164,12 +163,12 @@ export async function fetchTileDataForLayer(
   merged: MergedQuery,
   incrementLoading: () => void,
   decrementLoading: () => void,
-): Promise<TileBinary> {
+): Promise<TileBinary | null> {
   const { x, y, z } = tile.index;
 
   const rangeId = calculateRangeId(x, y, z);
   if (!rangeId) {
-    return EMPTY_TILE;
+    return null;
   }
 
   const trigger = isTraceEnabled() ? epochNow() : 0;
@@ -192,7 +191,7 @@ export async function fetchTileDataForLayer(
       throw e;
     }
     console.error("Kasane tile load error:", e);
-    return EMPTY_TILE;
+    return null;
   } finally {
     decrementLoading();
   }

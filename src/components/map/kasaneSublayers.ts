@@ -1,4 +1,3 @@
-import { SolidPolygonLayer } from "@deck.gl/layers";
 import { getKasaneWorkerPool } from "../../workers/kasaneWorkerPool";
 import {
   type TileBinary,
@@ -8,31 +7,39 @@ import {
 
 export const KASANE_COLOR = { r: 220, g: 120, b: 20, a: 160 };
 
-/** getPolygon 以外は頂点ごとの値が要る。payload は picking 用で deck.gl は無視する */
+import { KasaneVoxelLayer } from "./KasaneVoxelLayer";
+
 type TileVoxelData = {
   length: number;
-  startIndices: Uint32Array;
   attributes: {
-    getPolygon: { value: Float64Array; size: number };
-    getFillColor: { value: Uint8Array; size: number };
-    getElevation: { value: Float32Array; size: number };
+    instanceZs: { value: Uint8Array; size: number };
+    instanceXMin: { value: Uint32Array; size: number };
+    instanceXMax: { value: Uint32Array; size: number };
+    instanceYMin: { value: Uint32Array; size: number };
+    instanceYMax: { value: Uint32Array; size: number };
+    instanceFMin: { value: Int32Array; size: number };
+    instanceFMax: { value: Int32Array; size: number };
+    instanceColors: { value: Uint8Array; size: number };
   };
   payload: TileBinary | null;
 };
 
-class PooledSolidPolygonLayer<
+class PooledKasaneVoxelLayer<
   ExtraPropsT extends Record<string, unknown> = Record<string, unknown>,
-> extends SolidPolygonLayer<ExtraPropsT> {
+> extends KasaneVoxelLayer<TileVoxelData, ExtraPropsT> {
+  static layerName = "PooledKasaneVoxelLayer";
+
   finalizeState(
-    context: Parameters<SolidPolygonLayer<ExtraPropsT>["finalizeState"]>[0],
+    context: Parameters<
+      KasaneVoxelLayer<TileVoxelData, ExtraPropsT>["finalizeState"]
+    >[0],
   ) {
     super.finalizeState(context);
-    const data = this.props.data as unknown as TileVoxelData;
+    const data = this.props.data;
     if (data?.payload && data.payload.count > 0) {
       const buffers = tileTransferables(data.payload) as ArrayBuffer[];
       const workerId = getKasaneWorkerPool().getWorkerIdForTile(data.payload);
       getKasaneWorkerPool().release(buffers, workerId);
-      // メインスレッドでバッファが Detach されるため、picking 時の Use-After-Transfer を防ぐ
       data.payload = null;
     }
   }
@@ -45,38 +52,27 @@ export function createVoxelLayer(
 ) {
   const data: TileVoxelData = {
     length: tile.count,
-    startIndices: tile.startIndices,
     attributes: {
-      getPolygon: { value: tile.positions, size: 3 },
-      getFillColor: { value: tile.colors, size: 4 },
-      getElevation: { value: tile.elevations, size: 1 },
+      instanceZs: { value: tile.zs, size: 1 },
+      instanceXMin: { value: tile.xMin, size: 1 },
+      instanceXMax: { value: tile.xMax, size: 1 },
+      instanceYMin: { value: tile.yMin, size: 1 },
+      instanceYMax: { value: tile.yMax, size: 1 },
+      instanceFMin: { value: tile.fMin, size: 1 },
+      instanceFMax: { value: tile.fMax, size: 1 },
+      instanceColors: { value: tile.colors, size: 4 },
     },
     payload: tile,
   };
 
-  return new PooledSolidPolygonLayer({
+  return new PooledKasaneVoxelLayer({
     id: `${id}-voxel`,
-    data: data as unknown as SolidPolygonLayer["props"]["data"],
-    positionFormat: "XYZ",
-    _normalize: false,
-    _windingOrder: "CCW",
-    extruded: true,
-    wireframe: false,
-    elevationScale: 1,
-    material: {
-      ambient: 1,
-      diffuse: 0,
-      shininess: 1,
-      specularColor: [0, 0, 0],
-    },
-    // 箱自身の裏側の壁を描かない。
-    parameters: { cullMode: "back" },
-    // 有効にするとボクセル数ぶんの picking color を作るので、使わないときは切る
+    data,
     pickable,
   });
 }
 
-/** binary attributes ではボクセルごとのオブジェクトが無いので index から引く */
+/** binary attributes 縺ｧ縺ｯ繝懊け繧ｻ繝ｫ縺斐→縺ｮ繧ｪ繝悶ず繧ｧ繧ｯ繝医′辟｡縺・・縺ｧ index 縺九ｉ蠑輔￥ */
 export function pickedVoxelInfo(info: {
   index: number;
   layer?: { props: { data?: unknown } } | null;

@@ -6,7 +6,7 @@ import type {
   TileJobRequest,
 } from "./kasaneWorkerProtocol";
 
-export type TileJobResult = { tile: TileBinary; segments: Segment[] };
+export type TileJobResult = { payload: TileBinary | null; segments: Segment[] };
 
 export class KasaneHttpError extends Error {
   readonly status: number;
@@ -59,7 +59,8 @@ export class KasaneWorkerPool {
     });
   }
 
-  getWorkerIdForTile(tile: TileBinary): number | undefined {
+  getWorkerIdForTile(tile: TileBinary | null): number | undefined {
+    if (!tile) return undefined;
     return this.tileWorkers.get(tile);
   }
 
@@ -70,7 +71,9 @@ export class KasaneWorkerPool {
 
     switch (msg.type) {
       case "TILE_RESULT": {
-        this.tileWorkers.set(msg.payload, workerId);
+        if (msg.payload) {
+          this.tileWorkers.set(msg.payload, workerId);
+        }
         let segments: Segment[] = [];
         if (isTraceEnabled()) {
           const mainReceived = epochNow();
@@ -80,7 +83,7 @@ export class KasaneWorkerPool {
             { id: "main_received", start: mainReceived, end: mainReceived },
           ];
         }
-        job.resolve({ tile: msg.payload, segments });
+        job.resolve({ payload: msg.payload, segments });
         break;
       }
       case "TILE_ABORTED":

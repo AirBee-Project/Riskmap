@@ -44,7 +44,7 @@ async function fetchAndParseTile(
   req: TileJobRequest,
   controller: AbortController,
   segments: Segment[],
-): Promise<TileBinary> {
+): Promise<TileBinary | null> {
   const traceOn = isTraceEnabled();
   const fetchStartRaw = traceOn ? performance.now() : 0;
   const fetchStart = traceOn ? epochNow() : 0;
@@ -85,7 +85,7 @@ async function fetchAndParseTile(
   }
 
   const contentType = res.headers.get("Content-Type") || "";
-  let tile: TileBinary;
+  let tile: TileBinary | null;
   if (contentType.startsWith("application/vnd.apache.arrow.stream")) {
     const buffer = await traced(segments, "body_download", () =>
       res.arrayBuffer(),

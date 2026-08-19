@@ -4,14 +4,8 @@ import type { RGBAColor } from "../types/geometry/color";
 /** rangeId 1件 = 押し出しボクセル1個（頂点5個の閉じたリング） */
 export type TileBinary = {
   count: number;
-  /** count × 5頂点 × 3 (lon, lat, altitude) */
-  positions: Float64Array;
-  /** count × 5頂点 × 4 (RGBA)。binary では頂点ごとに必要 */
+  /** count × 4 (RGBA) */
   colors: Uint8Array;
-  /** count × 5頂点。高さ(m) */
-  elevations: Float32Array;
-  /** 各ボクセルの開始頂点index。count+1個 */
-  startIndices: Uint32Array;
   /** ツールチップ用の空間ID範囲 */
   zs: Uint8Array;
   fMin: Int32Array;
@@ -47,25 +41,23 @@ export type KasaneWorkerOutput =
   | {
       type: "TILE_RESULT";
       jobId: number;
-      payload: TileBinary;
-      /** trigger→paint のトレース内訳。Worker 内で計測できた区間だけが積まれる */
+      payload: TileBinary | null;
+      /** trigger→paint のトレース区間。Worker 内で計測できた区間だけが積まれる */
       segments: Segment[];
     }
   | {
       type: "TILE_ERROR";
       jobId: number;
-      /** HTTP エラーなら status、それ以外は null */
+      /** HTTP エラーならstatus、それ以外は null */
       status: number | null;
       message: string;
     }
   | { type: "TILE_ABORTED"; jobId: number };
 
-export function tileTransferables(tile: TileBinary): Transferable[] {
+export function tileTransferables(tile: TileBinary | null): Transferable[] {
+  if (!tile || tile.count === 0) return [];
   return [
-    tile.positions.buffer,
     tile.colors.buffer,
-    tile.elevations.buffer,
-    tile.startIndices.buffer,
     tile.zs.buffer,
     tile.fMin.buffer,
     tile.fMax.buffer,
@@ -95,21 +87,3 @@ export function voxelInfoAt(
     value: tile.dictionary[tile.valueRefs[index]],
   };
 }
-
-export const EMPTY_TILE: TileBinary = {
-  count: 0,
-  positions: new Float64Array(0),
-  colors: new Uint8Array(0),
-  elevations: new Float32Array(0),
-  startIndices: new Uint32Array(1),
-  zs: new Uint8Array(0),
-  fMin: new Int32Array(0),
-  fMax: new Int32Array(0),
-  xMin: new Uint32Array(0),
-  xMax: new Uint32Array(0),
-  yMin: new Uint32Array(0),
-  yMax: new Uint32Array(0),
-  valueRefs: new Uint32Array(0),
-  dictionary: [],
-  byteLength: 0,
-};
