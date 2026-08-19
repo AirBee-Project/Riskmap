@@ -168,9 +168,16 @@
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
 
-  &:hover {
+  &:hover:not(:disabled) {
     background: rgba(9, 107, 99, 0.06);
     border-color: #096b63;
+  }
+
+  &:disabled {
+    background: #f3f4f6;
+    border-color: #e5e7eb;
+    color: #9ca3af;
+    cursor: default;
   }
 }
 
