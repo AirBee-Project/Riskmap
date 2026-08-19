@@ -58,9 +58,19 @@ export function createVoxelLayer(
     id: `${id}-voxel`,
     data: data as unknown as SolidPolygonLayer["props"]["data"],
     positionFormat: "XYZ",
+    _normalize: false,
+    _windingOrder: "CCW",
     extruded: true,
     wireframe: false,
     elevationScale: 1,
+    material: {
+      ambient: 1,
+      diffuse: 0,
+      shininess: 1,
+      specularColor: [0, 0, 0],
+    },
+    // 箱自身の裏側の壁を描かない。
+    parameters: { cullMode: "back" },
     // 有効にするとボクセル数ぶんの picking color を作るので、使わないときは切る
     pickable,
   });
