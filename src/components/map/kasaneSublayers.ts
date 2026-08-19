@@ -1,6 +1,8 @@
 import { SolidPolygonLayer } from "@deck.gl/layers";
+import { getKasaneWorkerPool } from "../../workers/kasaneWorkerPool";
 import {
   type TileBinary,
+  tileTransferables,
   voxelInfoAt,
 } from "../../workers/kasaneWorkerProtocol";
 
@@ -15,8 +17,26 @@ type TileVoxelData = {
     getFillColor: { value: Uint8Array; size: number };
     getElevation: { value: Float32Array; size: number };
   };
-  payload: TileBinary;
+  payload: TileBinary | null;
 };
+
+class PooledSolidPolygonLayer<
+  ExtraPropsT extends Record<string, unknown> = Record<string, unknown>,
+> extends SolidPolygonLayer<ExtraPropsT> {
+  finalizeState(
+    context: Parameters<SolidPolygonLayer<ExtraPropsT>["finalizeState"]>[0],
+  ) {
+    super.finalizeState(context);
+    const data = this.props.data as unknown as TileVoxelData;
+    if (data?.payload && data.payload.count > 0) {
+      const buffers = tileTransferables(data.payload) as ArrayBuffer[];
+      const workerId = getKasaneWorkerPool().getWorkerIdForTile(data.payload);
+      getKasaneWorkerPool().release(buffers, workerId);
+      // メインスレッドでバッファが Detach されるため、picking 時の Use-After-Transfer を防ぐ
+      data.payload = null;
+    }
+  }
+}
 
 export function createVoxelLayer(
   id: string,
@@ -34,7 +54,7 @@ export function createVoxelLayer(
     payload: tile,
   };
 
-  return new SolidPolygonLayer({
+  return new PooledSolidPolygonLayer({
     id: `${id}-voxel`,
     data: data as unknown as SolidPolygonLayer["props"]["data"],
     positionFormat: "XYZ",

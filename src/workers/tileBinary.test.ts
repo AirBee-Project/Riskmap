@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { createHeatmapColorScale } from "../utils/color/heatmap";
 import { voxelToGeometry } from "../utils/parser/voxelToGeometry";
-import { buildTileBinary, type RawResponse } from "./tileBinary";
+import { tileTransferables } from "./kasaneWorkerProtocol";
+import {
+  buildTileBinary,
+  type RawResponse,
+  releaseBuffers,
+} from "./tileBinary";
 
 /** voxelToGeometry は Senri と共通の時空間ID定義 */
 
@@ -125,5 +130,46 @@ describe("buildTileBinary", () => {
     expect(tile.count).toBe(0);
     expect(tile.positions.length).toBe(0);
     expect(tile.startIndices.length).toBe(1);
+  });
+});
+
+describe("バッファ再利用", () => {
+  it("使い回したバッファに前回の値が残らない", () => {
+    const big: RawResponse = {
+      dictionary: [50],
+      data: [
+        {
+          valueRef: 0,
+          spatialIds: Array.from({ length: 40 }, (_, k) => ({
+            z: 21,
+            f: [1, 2] as [number, number],
+            x: [1871946 + k, 1871947 + k] as [number, number],
+            y: [770144 + k, 770144 + k] as [number, number],
+          })),
+        },
+      ],
+    };
+    const req = {
+      heatmapDomain: HEATMAP_DOMAIN,
+      defaultColor: DEFAULT_COLOR,
+    };
+
+    const first = buildTileBinary(big, req);
+    releaseBuffers(tileTransferables(first) as ArrayBuffer[]);
+
+    const second = buildTileBinary(response, req);
+    expect(second.count).toBe(3);
+    expect(second.startIndices[second.count]).toBe(second.count * 5);
+    for (let i = 0; i < second.count; i++) {
+      expect(second.zs[i]).toBeGreaterThan(0);
+      expect(second.startIndices[i]).toBe(i * 5);
+    }
+    for (let v = 0; v < second.count * 5; v++) {
+      expect(Number.isFinite(second.elevations[v])).toBe(true);
+      expect(second.elevations[v]).toBeGreaterThan(0);
+    }
+    for (let p = 0; p < second.count * 15; p++) {
+      expect(Number.isFinite(second.positions[p])).toBe(true);
+    }
   });
 });
