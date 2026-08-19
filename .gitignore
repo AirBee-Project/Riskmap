@@ -23,3 +23,9 @@ dist-ssr
 *.sln
 *.sw?
 agent/
+*.tsbuildinfo
+
+
+# トレースのデータ保存
+.trace/
+
