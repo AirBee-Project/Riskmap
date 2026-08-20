@@ -8,11 +8,17 @@ import { meanSeaLevel } from "egm96-universal";
  */
 
 type GeoidRequest = { id: number; latitude: number; longitude: number };
-type GeoidResponse = { id: number; height: number };
+type GeoidResponse = { id: number; height?: number; error?: string };
 
 self.onmessage = (e: MessageEvent<GeoidRequest>) => {
   const { id, latitude, longitude } = e.data;
-  const height = meanSeaLevel(latitude, longitude);
-  const msg: GeoidResponse = { id, height };
-  self.postMessage(msg);
+  try {
+    const height = meanSeaLevel(latitude, longitude);
+    const msg: GeoidResponse = { id, height };
+    self.postMessage(msg);
+  } catch (error) {
+    const errorMessage =
+      error instanceof Error ? error.message : "Unknown error";
+    self.postMessage({ id, error: errorMessage });
+  }
 };
