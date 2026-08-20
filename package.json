@@ -23,7 +23,6 @@
     "@deck.gl/react": "^9.1.11",
     "@math.gl/core": "^4.1.0",
     "@tabler/icons-react": "^3.31.0",
-    "apache-arrow": "^18.0.0",
     "deck.gl": "^9.1.11",
     "egm96-universal": "^1.1.1",
     "immer": "^11.1.4",

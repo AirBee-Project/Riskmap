@@ -1,4 +1,3 @@
-import { tableFromIPC } from "apache-arrow";
 import {
   epochNow,
   isTraceEnabled,
@@ -16,7 +15,6 @@ import {
 } from "./kasaneWorkerProtocol";
 import {
   buildTileBinary,
-  buildTileBinaryFromArrow,
   type RawResponse,
   releaseBuffers,
 } from "./tileBinary";
@@ -54,7 +52,7 @@ async function fetchAndParseTile(
     headers: {
       Authorization: `Bearer ${req.token}`,
       "Content-Type": "application/json",
-      Accept: "application/vnd.apache.arrow.stream, application/json",
+      Accept: "application/json",
       traceparent: req.traceparent,
     },
     body: JSON.stringify(req.body),
@@ -84,28 +82,13 @@ async function fetchAndParseTile(
     }
   }
 
-  const contentType = res.headers.get("Content-Type") || "";
-  let tile: TileBinary;
-  if (contentType.startsWith("application/vnd.apache.arrow.stream")) {
-    const buffer = await traced(segments, "body_download", () =>
-      res.arrayBuffer(),
-    );
-    const table = await traced(segments, "arrow_parse", () =>
-      tableFromIPC(buffer),
-    );
-    tile = await traced(segments, "decode", () =>
-      buildTileBinaryFromArrow(table, req),
-    );
-  } else {
-    const text = await traced(segments, "body_download", () => res.text());
-    const json = await traced(
-      segments,
-      "json_parse",
-      () => JSON.parse(text) as RawResponse,
-    );
-    tile = await traced(segments, "decode", () => buildTileBinary(json, req));
-  }
-  return tile;
+  const text = await traced(segments, "body_download", () => res.text());
+  const json = await traced(
+    segments,
+    "json_parse",
+    () => JSON.parse(text) as RawResponse,
+  );
+  return traced(segments, "decode", () => buildTileBinary(json, req));
 }
 
 async function runTileJob(jobId: number, req: TileJobRequest) {

@@ -48,6 +48,11 @@ export default defineConfig(({ mode }) => {
     define: {
       __KASANE_TRACE__: JSON.stringify(mode === "trace"),
     },
+    // 既定の 'iife' だと本番ビルドで Worker ごとに依存関係が丸ごと固められ、
+    // devのネイティブESM（ブラウザ側でキャッシュ・共有される）と挙動が変わる。
+    worker: {
+      format: "es",
+    },
     plugins: [
       react(),
       kasaneTraceDumpPlugin(mode),
