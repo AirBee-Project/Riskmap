@@ -58,6 +58,7 @@ describe("buildTileBinary", () => {
     const tile = buildTileBinary(response, {
       heatmapDomain: HEATMAP_DOMAIN,
       defaultColor: DEFAULT_COLOR,
+      timeOrigin: null,
     });
 
     expect(tile.count).toBe(3);
@@ -101,6 +102,7 @@ describe("buildTileBinary", () => {
     const tile = buildTileBinary(response, {
       heatmapDomain: HEATMAP_DOMAIN,
       defaultColor: DEFAULT_COLOR,
+      timeOrigin: null,
     });
 
     expect(voxelInfoAt(tile, 0)?.voxelId).toBe("21/1:4/1871946:1871947/770144");
@@ -113,6 +115,7 @@ describe("buildTileBinary", () => {
     const tile = buildTileBinary(response, {
       heatmapDomain: null,
       defaultColor: DEFAULT_COLOR,
+      timeOrigin: null,
     });
     expect(Array.from(tile.colors.slice(0, 4))).toEqual([
       DEFAULT_COLOR.r,
@@ -125,7 +128,11 @@ describe("buildTileBinary", () => {
   it("空レスポンスでも壊れない", () => {
     const tile = buildTileBinary(
       { dictionary: [], data: [] },
-      { heatmapDomain: HEATMAP_DOMAIN, defaultColor: DEFAULT_COLOR },
+      {
+        heatmapDomain: HEATMAP_DOMAIN,
+        defaultColor: DEFAULT_COLOR,
+        timeOrigin: null,
+      },
     );
     expect(tile.count).toBe(0);
     expect(tile.positions.length).toBe(0);
@@ -152,6 +159,7 @@ describe("バッファ再利用", () => {
     const req = {
       heatmapDomain: HEATMAP_DOMAIN,
       defaultColor: DEFAULT_COLOR,
+      timeOrigin: null,
     };
 
     const first = buildTileBinary(big, req);
@@ -175,7 +183,11 @@ describe("バッファ再利用", () => {
 });
 
 describe("_normalize:false の前提", () => {
-  const req = { heatmapDomain: HEATMAP_DOMAIN, defaultColor: DEFAULT_COLOR };
+  const req = {
+    heatmapDomain: HEATMAP_DOMAIN,
+    defaultColor: DEFAULT_COLOR,
+    timeOrigin: null,
+  };
 
   it('リングは反時計回り(CCW)。_windingOrder:"CCW" と一致していること', () => {
     const tile = buildTileBinary(response, req);
@@ -196,5 +208,116 @@ describe("_normalize:false の前提", () => {
     const tile = buildTileBinary(response, req);
     expect(tile.startIndices.length).toBe(tile.count + 1);
     expect(tile.startIndices[tile.count]).toBe(tile.count * 5);
+  });
+});
+
+describe("Arrow の時間範囲", () => {
+  /** サーバは要求が i=1 でも、同じ値が続く区間を i=60 などにまとめて返す */
+  async function arrowTable(
+    rows: { i: bigint; tMin: bigint; tMax: bigint; value?: number }[],
+  ) {
+    const { tableFromArrays, vectorFromArray, Dictionary, Uint32, Float64 } =
+      await import("apache-arrow");
+    return tableFromArrays({
+      // tableFromArrays の型は Vector を受け付けないが実行時には通る
+      value: vectorFromArray(
+        rows.map((r) => r.value ?? 50),
+        new Dictionary(new Float64(), new Uint32()),
+      ) as unknown as Float64Array,
+      z: Uint8Array.from(rows.map(() => 17)),
+      fMin: Int32Array.from(rows.map(() => 0)),
+      fMax: Int32Array.from(rows.map(() => 0)),
+      xMin: Uint32Array.from(rows.map(() => 116856)),
+      xMax: Uint32Array.from(rows.map(() => 116856)),
+      yMin: Uint32Array.from(rows.map(() => 48490)),
+      yMax: Uint32Array.from(rows.map(() => 48490)),
+      i: BigInt64Array.from(rows.map((r) => r.i)),
+      tMin: BigInt64Array.from(rows.map((r) => r.tMin)),
+      tMax: BigInt64Array.from(rows.map((r) => r.tMax)),
+    });
+  }
+
+  const req = {
+    heatmapDomain: HEATMAP_DOMAIN,
+    defaultColor: DEFAULT_COLOR,
+    timeOrigin: 1773034500,
+  };
+
+  it("i を掛けて絶対秒に戻す", async () => {
+    const { buildTileBinaryFromArrow } = await import("./tileBinary");
+    // i=60, t=29550575 → 絶対 1773034500..1773034560 → origin 相対 0..60
+    const tile = buildTileBinaryFromArrow(
+      await arrowTable([{ i: 60n, tMin: 29550575n, tMax: 29550575n }]),
+      req,
+    );
+    expect(tile.timeSpans?.[0]).toBe(0);
+    expect(tile.timeSpans?.[1]).toBe(60);
+  });
+
+  it("i=1 はそのまま UNIX 秒として扱う", async () => {
+    const { buildTileBinaryFromArrow } = await import("./tileBinary");
+    const tile = buildTileBinaryFromArrow(
+      await arrowTable([{ i: 1n, tMin: 1773034520n, tMax: 1773034529n }]),
+      req,
+    );
+    expect(tile.timeSpans?.[0]).toBe(20);
+    expect(tile.timeSpans?.[1]).toBe(30);
+  });
+});
+
+describe("Arrow の辞書", () => {
+  async function valueTable(values: number[]) {
+    const { tableFromArrays, vectorFromArray, Dictionary, Uint32, Float64 } =
+      await import("apache-arrow");
+    return tableFromArrays({
+      value: vectorFromArray(
+        values,
+        new Dictionary(new Float64(), new Uint32()),
+      ) as unknown as Float64Array,
+      z: Uint8Array.from(values.map(() => 17)),
+      fMin: Int32Array.from(values.map(() => 0)),
+      fMax: Int32Array.from(values.map(() => 0)),
+      xMin: Uint32Array.from(values.map((_, k) => 116856 + k)),
+      xMax: Uint32Array.from(values.map((_, k) => 116856 + k)),
+      yMin: Uint32Array.from(values.map(() => 48490)),
+      yMax: Uint32Array.from(values.map(() => 48490)),
+    });
+  }
+
+  const req = {
+    heatmapDomain: HEATMAP_DOMAIN,
+    defaultColor: DEFAULT_COLOR,
+    timeOrigin: null,
+  };
+
+  it("valueRef は辞書の添字であって値そのものではない", async () => {
+    const { buildTileBinaryFromArrow } = await import("./tileBinary");
+    const tile = buildTileBinaryFromArrow(await valueTable([100, 5, 100]), req);
+
+    for (let i = 0; i < tile.count; i++) {
+      expect(tile.valueRefs[i]).toBeLessThan(tile.dictionary.length);
+    }
+    expect(tile.dictionary[tile.valueRefs[0]]).toBe(100);
+    expect(tile.dictionary[tile.valueRefs[1]]).toBe(5);
+    expect(tile.dictionary[tile.valueRefs[2]]).toBe(100);
+  });
+
+  it("添字を取り違えると既定色に落ちるので、色がヒートマップ通りか確かめる", async () => {
+    const { buildTileBinaryFromArrow } = await import("./tileBinary");
+    const scale = createHeatmapColorScale(HEATMAP_DOMAIN);
+    const tile = buildTileBinaryFromArrow(await valueTable([100, 5]), req);
+
+    const colorOf = (i: number) =>
+      Array.from(tile.colors.slice(i * 5 * 4, i * 5 * 4 + 4));
+    for (const [i, v] of [100, 5].entries()) {
+      const c = scale(v);
+      expect(colorOf(i)).toEqual([c.r, c.g, c.b, c.a]);
+      expect(colorOf(i)).not.toEqual([
+        DEFAULT_COLOR.r,
+        DEFAULT_COLOR.g,
+        DEFAULT_COLOR.b,
+        DEFAULT_COLOR.a,
+      ]);
+    }
   });
 });

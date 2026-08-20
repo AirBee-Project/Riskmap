@@ -1,6 +1,5 @@
 import { IconPlus } from "@tabler/icons-react";
 import { useLayerStore } from "../../stores/layerStore";
-import { mixedValueTypes } from "../../utils/kasane/queryBuilder";
 import LayerItem from "./LayerItem";
 import styles from "./LayerPanel.module.scss";
 import LayerSelectModal from "./LayerSelectModal";
@@ -9,8 +8,6 @@ export default function LayerPanel() {
   const layers = useLayerStore((s) => s.layers);
   const error = useLayerStore((s) => s.error);
   const openSelector = useLayerStore((s) => s.openSelector);
-
-  const mixed = mixedValueTypes(layers);
 
   return (
     <>
@@ -28,14 +25,6 @@ export default function LayerPanel() {
           {error && (
             <div className={styles.error} role="alert">
               {error}
-            </div>
-          )}
-
-          {mixed.length > 0 && (
-            <div className={styles.warning}>
-              値の型が混在しています（{mixed.join(" / ")}
-              ）。kasane の merge
-              は型が揃っている必要があるため、このままでは取得に失敗します。
             </div>
           )}
 

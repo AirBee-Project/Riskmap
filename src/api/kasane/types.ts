@@ -30,6 +30,9 @@ export type RangeId = {
   x: [number, number];
   y: [number, number];
   type: "rangeId";
+  /** 時間間隔(秒)。API が許すのは 1 / 60 / 3600 / 86400 / 34359738368 のみ */
+  i?: number;
+  t?: [number, number];
 };
 
 export type SpatialIdRequest = RangeId;
@@ -85,6 +88,7 @@ export const TableSummarySchema = z.object({
   max_zoom_level: z.number().int(),
   constraints: TableConstraintsSchema.nullish(),
   description: z.string().nullish(),
+  is_temporal: z.boolean().nullish(),
 });
 export type TableInfo = z.infer<typeof TableSummarySchema>;
 export const TableListSchema = z.array(TableSummarySchema);

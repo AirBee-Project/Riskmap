@@ -1,6 +1,9 @@
 import type { Segment } from "../tracing/tileTrace";
 import type { RGBAColor } from "../types/geometry/color";
 
+/** 時間フィルタの番兵。相対秒なのでこの幅を超える区間は存在しない */
+export const TIME_LIMIT = 1e9;
+
 /** rangeId 1件 = 押し出しボクセル1個（頂点5個の閉じたリング） */
 export type TileBinary = {
   count: number;
@@ -21,6 +24,8 @@ export type TileBinary = {
   yMin: Uint32Array;
   yMax: Uint32Array;
   valueRefs: Uint32Array;
+  /** count × 5頂点 × 2。timeOrigin からの相対秒 [開始, 終了]。非temporalでは null */
+  timeSpans: Float32Array | null;
   dictionary: unknown[];
   /** deck.gl の maxCacheByteSize が参照する */
   byteLength: number;
@@ -36,6 +41,8 @@ export type TileJobRequest = {
   defaultColor: RGBAColor;
   /** W3C Trace Context。Kasane 側の分散トレースに連結するため fetch にそのまま付与する */
   traceparent: string;
+  /** 時間の基準秒。null なら時間属性を作らない。float32 の精度を保つため相対化に使う */
+  timeOrigin: number | null;
 };
 
 export type KasaneWorkerInput =
@@ -61,7 +68,7 @@ export type KasaneWorkerOutput =
   | { type: "TILE_ABORTED"; jobId: number };
 
 export function tileTransferables(tile: TileBinary): Transferable[] {
-  return [
+  const buffers: Transferable[] = [
     tile.positions.buffer,
     tile.colors.buffer,
     tile.elevations.buffer,
@@ -75,6 +82,8 @@ export function tileTransferables(tile: TileBinary): Transferable[] {
     tile.yMax.buffer,
     tile.valueRefs.buffer,
   ];
+  if (tile.timeSpans) buffers.push(tile.timeSpans.buffer);
+  return buffers;
 }
 
 /** voxelToIdString と同じ表記。範囲は min:max、単一値はそのまま */
@@ -110,6 +119,7 @@ export const EMPTY_TILE: TileBinary = {
   yMin: new Uint32Array(0),
   yMax: new Uint32Array(0),
   valueRefs: new Uint32Array(0),
+  timeSpans: null,
   dictionary: [],
   byteLength: 0,
 };

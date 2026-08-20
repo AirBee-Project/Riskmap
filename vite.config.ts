@@ -11,6 +11,37 @@ const TRACE_DIR = path.resolve(
 );
 const TRACE_FILE = path.join(TRACE_DIR, "kasane-tiles.ndjson");
 
+const SHOT_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  ".shots",
+);
+
+/** 開発時のみ。ブラウザが撮った画面のPNGを .shots/ に保存する */
+function screenshotDumpPlugin(): Plugin {
+  return {
+    name: "kasane-screenshot-dump",
+    configureServer(server) {
+      mkdirSync(SHOT_DIR, { recursive: true });
+      server.middlewares.use("/__shot", async (req, res) => {
+        if (req.method !== "POST") return res.writeHead(405).end();
+        try {
+          const body = await text(req);
+          const { name, dataUrl } = JSON.parse(body);
+          const base64 = String(dataUrl).split(",")[1] ?? "";
+          const file = path.join(
+            SHOT_DIR,
+            `${String(name).replace(/[^\w.-]/g, "_")}.png`,
+          );
+          writeFileSync(file, Buffer.from(base64, "base64"));
+          res.writeHead(200, { "Content-Type": "text/plain" }).end(file);
+        } catch (e) {
+          res.writeHead(500).end(String(e));
+        }
+      });
+    },
+  };
+}
+
 /**
  * `bun run dev:trace`時のみ動作。ブラウザからのトレースPOSTを受け、.trace/ に出力する開発用プラグイン
  */
@@ -51,6 +82,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       kasaneTraceDumpPlugin(mode),
+      screenshotDumpPlugin(),
       {
         name: "html-transform",
         transformIndexHtml(html) {
