@@ -2,7 +2,6 @@
 ```bash
 bun install
 ```
-
 ### 開発サーバーの起動
 ```bash
 bun run dev
