@@ -3,10 +3,20 @@ import type {
   QueryNode,
   TableDataType,
 } from "../../api/kasane/types";
-import { isEnumLayer, type Layer } from "../../stores/layerStore";
+import {
+  isEnumLayer,
+  isPresenceLayer,
+  type Layer,
+} from "../../stores/layerStore";
 
 export const MERGE_POLICY: MergePolicyKind = "max";
-export const MERGE_DEFAULT = 0;
+
+/** Presence は値を持たないため、merge の default は null でないと 400 になる */
+export function mergeDefaultFor(
+  valueType: TableDataType | undefined,
+): number | null {
+  return valueType === "Presence" ? null : 0;
+}
 
 const BUFFER_POLICY: MergePolicyKind = "max";
 
@@ -27,7 +37,9 @@ function wrapEnumMapping(input: QueryNode, layer: Layer): QueryNode {
   };
 }
 
+/** falloff は Presence に適用できない */
 function wrapBuffer(input: QueryNode, layer: Layer): QueryNode {
+  if (isPresenceLayer(layer)) return input;
   const z = layer.table.max_zoom_level;
   const { x, y, f } = layer.buffer;
   let node = input;
@@ -73,11 +85,12 @@ export function buildLayerQuery(layer: Layer): QueryNode {
 
 export function buildMergedQuery(layers: Layer[]): QueryNode | null {
   if (layers.length === 0) return null;
+  const mergeDefault = mergeDefaultFor(mergedValueType(layers));
   return layers.map(buildLayerQuery).reduce((left, right) => ({
     type: "merge",
     left,
     right,
-    default: MERGE_DEFAULT,
+    default: mergeDefault,
     policy: MERGE_POLICY,
   }));
 }
@@ -91,9 +104,4 @@ export function mergedValueType(layers: Layer[]): TableDataType | undefined {
   if (layers.length === 0) return undefined;
   const types = new Set(layers.map(effectiveValueType));
   return types.size === 1 ? [...types][0] : undefined;
-}
-
-export function mixedValueTypes(layers: Layer[]): TableDataType[] {
-  const types = new Set(layers.map(effectiveValueType));
-  return types.size > 1 ? [...types] : [];
 }

@@ -2,6 +2,7 @@ import type { RGBAColor } from "../types/geometry/color";
 import { createHeatmapColorScale } from "../utils/color/heatmap";
 import {
   EMPTY_TILE,
+  TIME_LIMIT,
   type TileBinary,
   type TileJobRequest,
 } from "./kasaneWorkerProtocol";
@@ -14,6 +15,8 @@ export type RawSpatialId = {
   f?: number | [number, number];
   x: number | [number, number];
   y: number | [number, number];
+  i?: number;
+  t?: number | [number, number];
 };
 
 export type RawResponse = {
@@ -110,9 +113,10 @@ type CellBuffers = {
   yMin: Uint32Array;
   yMax: Uint32Array;
   valueRefs: Uint32Array;
+  timeSpans: Float32Array | null;
 };
 
-function allocateCellBuffers(count: number): CellBuffers {
+function allocateCellBuffers(count: number, temporal: boolean): CellBuffers {
   const vertexCount = count * VERTS_PER_VOXEL;
   const positions = new Float64Array(
     getBuffer(vertexCount * 3 * 8),
@@ -139,6 +143,9 @@ function allocateCellBuffers(count: number): CellBuffers {
   const yMin = new Uint32Array(getBuffer(count * 4), 0, count);
   const yMax = new Uint32Array(getBuffer(count * 4), 0, count);
   const valueRefs = new Uint32Array(getBuffer(count * 4), 0, count);
+  const timeSpans = temporal
+    ? new Float32Array(getBuffer(vertexCount * 2 * 4), 0, vertexCount * 2)
+    : null;
 
   return {
     positions,
@@ -154,6 +161,7 @@ function allocateCellBuffers(count: number): CellBuffers {
     yMin,
     yMax,
     valueRefs,
+    timeSpans,
   };
 }
 
@@ -170,7 +178,8 @@ function calculateByteLength(buffers: CellBuffers): number {
     buffers.xMax.byteLength +
     buffers.yMin.byteLength +
     buffers.yMax.byteLength +
-    buffers.valueRefs.byteLength
+    buffers.valueRefs.byteLength +
+    (buffers.timeSpans?.byteLength ?? 0)
   );
 }
 
@@ -186,6 +195,8 @@ function writeCellGeometry(
   yHi: number,
   packedColor: number,
   valueRef: number,
+  tStart: number,
+  tEnd: number,
 ) {
   const n = 2 ** z;
   const lonPerTile = 360 / n;
@@ -222,6 +233,14 @@ function writeCellGeometry(
   buffers.elevations.fill(elevation, v, v + VERTS_PER_VOXEL);
   buffers.colors32.fill(packedColor, v, v + VERTS_PER_VOXEL);
 
+  if (buffers.timeSpans) {
+    for (let k = 0; k < VERTS_PER_VOXEL; k++) {
+      const o = (v + k) * 2;
+      buffers.timeSpans[o] = tStart;
+      buffers.timeSpans[o + 1] = tEnd;
+    }
+  }
+
   buffers.startIndices[i] = v;
   buffers.zs[i] = z;
   buffers.fMin[i] = fLo;
@@ -237,10 +256,26 @@ function writeCellGeometry(
 // JSON パース
 // -----------------------------------------------------------------------------
 
+/**
+ * timeOrigin からの相対秒 [開始, 終了]。
+ * 時間を持たないセル（静的テーブルを temporal グループに混ぜた場合）は常時表示にする。
+ */
+const ALWAYS_VISIBLE: [number, number] = [-TIME_LIMIT, TIME_LIMIT];
+
+function jsonTimeSpan(
+  origin: number | null,
+  sid: RawSpatialId,
+): [number, number] {
+  if (origin === null) return [0, 0];
+  if (sid.t === undefined) return ALWAYS_VISIBLE;
+  const i = sid.i ?? 1;
+  return [rangeMin(sid.t) * i - origin, (rangeMax(sid.t) + 1) * i - origin];
+}
+
 /** 座標の求め方は utils/parser/voxelToGeometry と同じ（Senri と共通の定義） */
 export function buildTileBinary(
   json: RawResponse,
-  req: Pick<TileJobRequest, "heatmapDomain" | "defaultColor">,
+  req: Pick<TileJobRequest, "heatmapDomain" | "defaultColor" | "timeOrigin">,
 ): TileBinary {
   const dictionary = json.dictionary ?? [];
   const data = json.data ?? [];
@@ -252,7 +287,8 @@ export function buildTileBinary(
 
   if (count === 0) return EMPTY_TILE;
 
-  const buffers = allocateCellBuffers(count);
+  const origin = req.timeOrigin;
+  const buffers = allocateCellBuffers(count, origin !== null);
   const dictionaryColors = buildDictionaryColors(dictionary, req.heatmapDomain);
 
   const colorScratch = new Uint8Array(4);
@@ -268,6 +304,7 @@ export function buildTileBinary(
     const packedColor = colorScratch32[0];
 
     for (const sid of group.spatialIds) {
+      const [tStart, tEnd] = jsonTimeSpan(origin, sid);
       writeCellGeometry(
         buffers,
         i,
@@ -280,6 +317,8 @@ export function buildTileBinary(
         rangeMax(sid.y),
         packedColor,
         group.valueRef,
+        tStart,
+        tEnd,
       );
       i++;
     }

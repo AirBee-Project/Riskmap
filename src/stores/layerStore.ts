@@ -29,6 +29,9 @@ export type Layer = {
 
 export const DEFAULT_BUFFER: BufferConfig = { x: 5, y: 5, f: 3 };
 
+/** 時間テーブルは falloff の対象セルが時刻ぶん増えるため、既定では膨らませない */
+export const NO_BUFFER: BufferConfig = { x: 0, y: 0, f: 0 };
+
 export const COLOR_SCALE_MIN = 0;
 export const COLOR_SCALE_MAX = 100;
 
@@ -54,7 +57,7 @@ export function createLayer(table: TableRef): Layer {
   return {
     id: crypto.randomUUID(),
     table,
-    buffer: { ...DEFAULT_BUFFER },
+    buffer: { ...(table.is_temporal ? NO_BUFFER : DEFAULT_BUFFER) },
     numericScale: {
       fn: "linear",
       min: COLOR_SCALE_MIN,
@@ -70,6 +73,14 @@ export function isNumericLayer(layer: Layer): boolean {
 
 export function isEnumLayer(layer: Layer): boolean {
   return layer.table.data_type === "Enum";
+}
+
+export function isPresenceLayer(layer: Layer): boolean {
+  return layer.table.data_type === "Presence";
+}
+
+export function isTemporalLayer(layer: Layer): boolean {
+  return layer.table.is_temporal === true;
 }
 
 interface LayerState {

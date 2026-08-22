@@ -5,7 +5,6 @@ import {
   buildLayerQuery,
   buildMergedQuery,
   mergedValueType,
-  mixedValueTypes,
 } from "./queryBuilder";
 
 const intTable: TableRef = {
@@ -101,7 +100,6 @@ describe("値の型", () => {
   it("Enum は mapValues 後に Int 扱いなので Int レイヤーと揃う", () => {
     const layers = [createLayer(intTable), createLayer(enumTable)];
     expect(mergedValueType(layers)).toBe("Int");
-    expect(mixedValueTypes(layers)).toEqual([]);
   });
 
   it("Float が混ざると型の混在として検出する", () => {
@@ -112,6 +110,5 @@ describe("値の型", () => {
     });
     const layers = [createLayer(intTable), floatLayer];
     expect(mergedValueType(layers)).toBeUndefined();
-    expect(mixedValueTypes(layers).sort()).toEqual(["Float", "Int"]);
   });
 });

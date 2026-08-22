@@ -14,6 +14,7 @@ interface TimeAction {
   setCurrentTime: (time: number | ((prev: number) => number)) => void;
   setIsPlaying: (isPlaying: boolean) => void;
   setPlaybackSpeed: (speed: number) => void;
+  setTimeRange: (minTime: number, maxTime: number) => void;
 }
 
 /**
@@ -40,6 +41,10 @@ export const useTimeStore = create<TimeState & TimeAction>()(
             if (state.currentTime !== clamped) {
               state.currentTime = clamped;
             }
+            // 終端に達したら再生を止める。押しっぱなしの空回りを防ぐ
+            if (state.isPlaying && clamped >= state.maxTime) {
+              state.isPlaying = false;
+            }
           },
           false,
           "setCurrentTime",
@@ -49,6 +54,10 @@ export const useTimeStore = create<TimeState & TimeAction>()(
         set(
           (state) => {
             state.isPlaying = isPlaying;
+            // 終端で再生を押したら頭から流し直す
+            if (isPlaying && state.currentTime >= state.maxTime) {
+              state.currentTime = state.minTime;
+            }
           },
           false,
           "setIsPlaying",
@@ -61,6 +70,20 @@ export const useTimeStore = create<TimeState & TimeAction>()(
           },
           false,
           "setPlaybackSpeed",
+        ),
+
+      setTimeRange: (minTime, maxTime) =>
+        set(
+          (state) => {
+            state.minTime = minTime;
+            state.maxTime = maxTime;
+            state.currentTime = Math.max(
+              minTime,
+              Math.min(state.currentTime, maxTime),
+            );
+          },
+          false,
+          "setTimeRange",
         ),
     })),
   ),

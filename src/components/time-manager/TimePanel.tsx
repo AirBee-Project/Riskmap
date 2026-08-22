@@ -1,5 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useTimeStore } from "../../stores/timeStore";
+import {
+  createPlaybackClock,
+  resetPlaybackClock,
+  stepPlayback,
+} from "./playbackClock";
 import TimeBar from "./TimeBar";
 import TimeControls from "./TimeControls";
 import styles from "./TimePanel.module.scss";
@@ -13,32 +18,28 @@ export default function TimePanel() {
   const isPlaying = useTimeStore((state) => state.isPlaying);
   const playbackSpeed = useTimeStore((state) => state.playbackSpeed);
 
+  // 効果が作り直されても進み続けるよう、時計は ref に持つ
+  const clockRef = useRef(createPlaybackClock());
+
   useEffect(() => {
-    let animationFrameId: number;
-    let lastTimestamp = 0;
-
-    const animate = (timestamp: number) => {
-      if (!lastTimestamp) lastTimestamp = timestamp;
-
-      const deltaTime = (timestamp - lastTimestamp) / 1000;
-      lastTimestamp = timestamp;
-
-      if (isPlaying) {
-        setCurrentTime((prev) => prev + deltaTime * playbackSpeed);
-      }
-
-      animationFrameId = requestAnimationFrame(animate);
-    };
-
-    if (isPlaying) {
-      animationFrameId = requestAnimationFrame(animate);
+    if (!isPlaying) {
+      resetPlaybackClock(clockRef.current);
+      return;
     }
 
-    return () => {
-      if (animationFrameId) {
-        cancelAnimationFrame(animationFrameId);
-      }
+    let animationFrameId = 0;
+    const animate = () => {
+      const advance = stepPlayback(
+        clockRef.current,
+        performance.now(),
+        playbackSpeed,
+      );
+      if (advance !== null) setCurrentTime((prev) => prev + advance);
+      animationFrameId = requestAnimationFrame(animate);
     };
+
+    animationFrameId = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(animationFrameId);
   }, [isPlaying, playbackSpeed, setCurrentTime]);
 
   const formattedTime = new Date(currentTime * 1000).toLocaleString("ja-JP", {
