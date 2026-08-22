@@ -3,8 +3,6 @@
 bun install
 ```
 
-`.env` に Kasane の接続情報を設定してください（`.env.example` 参照）。
-
 ### 開発サーバーの起動
 ```bash
 bun run dev
