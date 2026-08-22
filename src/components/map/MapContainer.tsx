@@ -6,6 +6,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useMapStore } from "../../stores/mapStore";
 import { useSpatialIdGroupStore } from "../../stores/spatialIdGroupStores";
 import { flushPendingPaints } from "../../tracing/tileTrace";
+import { requestGeoidHeight } from "../../workers/geoidClient";
 import { useKasaneTileLayer } from "./KasaneTileLayer";
 import { pickedVoxelInfo } from "./kasaneSublayers";
 import { createPlateauLayer } from "./plateauLayer";
@@ -17,17 +18,20 @@ export default function MapContainer() {
   const setGeoidHeight = useMapStore((state) => state.setGeoidHeight);
   const pickable = useSpatialIdGroupStore((state) => state.pickable);
 
-  // ジオイド高の動的更新
+  // ジオイド高の動的更新（専用Workerで計算し、メインスレッドをブロックしない）
   useEffect(() => {
+    let cancelled = false;
     const timer = setTimeout(() => {
-      import("egm96-universal")
-        .then(({ meanSeaLevel }) => {
-          const height = meanSeaLevel(viewState.latitude, viewState.longitude);
-          setGeoidHeight(height);
+      requestGeoidHeight(viewState.latitude, viewState.longitude)
+        .then((height) => {
+          if (!cancelled) setGeoidHeight(height);
         })
         .catch(console.error);
     }, 500);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [viewState.latitude, viewState.longitude, setGeoidHeight]);
 
   // useRefを使用して再描画を防ぐ

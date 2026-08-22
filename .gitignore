@@ -29,4 +29,3 @@ agent/
 # トレースのデータ保存
 .trace/
 
-.shots/

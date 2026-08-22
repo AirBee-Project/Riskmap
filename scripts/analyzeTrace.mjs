@@ -22,7 +22,6 @@ const STAGE_LABELS = {
   fetch_ttfb: "fetch(TTFB、内訳なし)",
   body_download: "ボディ受信",
   json_parse: "JSONパース",
-  arrow_parse: "Arrowパース",
   decode: "デコード(TypedArray変換)",
   worker_posted: "Worker送信完了",
   main_received: "メイン受信",

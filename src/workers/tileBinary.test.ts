@@ -211,31 +211,30 @@ describe("_normalize:false の前提", () => {
   });
 });
 
-describe("Arrow の時間範囲", () => {
-  /** サーバは要求が i=1 でも、同じ値が続く区間を i=60 などにまとめて返す */
-  async function arrowTable(
-    rows: { i: bigint; tMin: bigint; tMax: bigint; value?: number }[],
-  ) {
-    const { tableFromArrays, vectorFromArray, Dictionary, Uint32, Float64 } =
-      await import("apache-arrow");
-    return tableFromArrays({
-      // tableFromArrays の型は Vector を受け付けないが実行時には通る
-      value: vectorFromArray(
-        rows.map((r) => r.value ?? 50),
-        new Dictionary(new Float64(), new Uint32()),
-      ) as unknown as Float64Array,
-      z: Uint8Array.from(rows.map(() => 17)),
-      fMin: Int32Array.from(rows.map(() => 0)),
-      fMax: Int32Array.from(rows.map(() => 0)),
-      xMin: Uint32Array.from(rows.map(() => 116856)),
-      xMax: Uint32Array.from(rows.map(() => 116856)),
-      yMin: Uint32Array.from(rows.map(() => 48490)),
-      yMax: Uint32Array.from(rows.map(() => 48490)),
-      i: BigInt64Array.from(rows.map((r) => r.i)),
-      tMin: BigInt64Array.from(rows.map((r) => r.tMin)),
-      tMax: BigInt64Array.from(rows.map((r) => r.tMax)),
-    });
-  }
+describe("時間範囲", () => {
+  const temporal: RawResponse = {
+    dictionary: [50],
+    data: [
+      {
+        valueRef: 0,
+        spatialIds: [
+          // i=60 の1マス = 絶対 1773034500..1773034560
+          { z: 17, f: 0, x: 116856, y: 48490, i: 60, t: [29550575, 29550575] },
+          // i=1 の10秒
+          {
+            z: 17,
+            f: 0,
+            x: 116857,
+            y: 48490,
+            i: 1,
+            t: [1773034520, 1773034529],
+          },
+          // t を持たないセルは常時表示
+          { z: 17, f: 0, x: 116858, y: 48490 },
+        ],
+      },
+    ],
+  };
 
   const req = {
     heatmapDomain: HEATMAP_DOMAIN,
@@ -243,81 +242,22 @@ describe("Arrow の時間範囲", () => {
     timeOrigin: 1773034500,
   };
 
-  it("i を掛けて絶対秒に戻す", async () => {
-    const { buildTileBinaryFromArrow } = await import("./tileBinary");
-    // i=60, t=29550575 → 絶対 1773034500..1773034560 → origin 相対 0..60
-    const tile = buildTileBinaryFromArrow(
-      await arrowTable([{ i: 60n, tMin: 29550575n, tMax: 29550575n }]),
-      req,
-    );
-    expect(tile.timeSpans?.[0]).toBe(0);
-    expect(tile.timeSpans?.[1]).toBe(60);
+  it("i を掛けて timeOrigin からの相対秒にする", () => {
+    const tile = buildTileBinary(temporal, req);
+    expect(tile.timeSpans).not.toBeNull();
+    // 頂点ごとに [開始, 終了] が入る
+    expect([tile.timeSpans?.[0], tile.timeSpans?.[1]]).toEqual([0, 60]);
+    expect([tile.timeSpans?.[10], tile.timeSpans?.[11]]).toEqual([20, 30]);
   });
 
-  it("i=1 はそのまま UNIX 秒として扱う", async () => {
-    const { buildTileBinaryFromArrow } = await import("./tileBinary");
-    const tile = buildTileBinaryFromArrow(
-      await arrowTable([{ i: 1n, tMin: 1773034520n, tMax: 1773034529n }]),
-      req,
-    );
-    expect(tile.timeSpans?.[0]).toBe(20);
-    expect(tile.timeSpans?.[1]).toBe(30);
-  });
-});
-
-describe("Arrow の辞書", () => {
-  async function valueTable(values: number[]) {
-    const { tableFromArrays, vectorFromArray, Dictionary, Uint32, Float64 } =
-      await import("apache-arrow");
-    return tableFromArrays({
-      value: vectorFromArray(
-        values,
-        new Dictionary(new Float64(), new Uint32()),
-      ) as unknown as Float64Array,
-      z: Uint8Array.from(values.map(() => 17)),
-      fMin: Int32Array.from(values.map(() => 0)),
-      fMax: Int32Array.from(values.map(() => 0)),
-      xMin: Uint32Array.from(values.map((_, k) => 116856 + k)),
-      xMax: Uint32Array.from(values.map((_, k) => 116856 + k)),
-      yMin: Uint32Array.from(values.map(() => 48490)),
-      yMax: Uint32Array.from(values.map(() => 48490)),
-    });
-  }
-
-  const req = {
-    heatmapDomain: HEATMAP_DOMAIN,
-    defaultColor: DEFAULT_COLOR,
-    timeOrigin: null,
-  };
-
-  it("valueRef は辞書の添字であって値そのものではない", async () => {
-    const { buildTileBinaryFromArrow } = await import("./tileBinary");
-    const tile = buildTileBinaryFromArrow(await valueTable([100, 5, 100]), req);
-
-    for (let i = 0; i < tile.count; i++) {
-      expect(tile.valueRefs[i]).toBeLessThan(tile.dictionary.length);
-    }
-    expect(tile.dictionary[tile.valueRefs[0]]).toBe(100);
-    expect(tile.dictionary[tile.valueRefs[1]]).toBe(5);
-    expect(tile.dictionary[tile.valueRefs[2]]).toBe(100);
+  it("t を持たないセルは常時表示にする", () => {
+    const tile = buildTileBinary(temporal, req);
+    expect(tile.timeSpans?.[20]).toBeLessThan(-1e8);
+    expect(tile.timeSpans?.[21]).toBeGreaterThan(1e8);
   });
 
-  it("添字を取り違えると既定色に落ちるので、色がヒートマップ通りか確かめる", async () => {
-    const { buildTileBinaryFromArrow } = await import("./tileBinary");
-    const scale = createHeatmapColorScale(HEATMAP_DOMAIN);
-    const tile = buildTileBinaryFromArrow(await valueTable([100, 5]), req);
-
-    const colorOf = (i: number) =>
-      Array.from(tile.colors.slice(i * 5 * 4, i * 5 * 4 + 4));
-    for (const [i, v] of [100, 5].entries()) {
-      const c = scale(v);
-      expect(colorOf(i)).toEqual([c.r, c.g, c.b, c.a]);
-      expect(colorOf(i)).not.toEqual([
-        DEFAULT_COLOR.r,
-        DEFAULT_COLOR.g,
-        DEFAULT_COLOR.b,
-        DEFAULT_COLOR.a,
-      ]);
-    }
+  it("timeOrigin が null なら timeSpans を作らない", () => {
+    const tile = buildTileBinary(temporal, { ...req, timeOrigin: null });
+    expect(tile.timeSpans).toBeNull();
   });
 });

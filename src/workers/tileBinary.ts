@@ -1,4 +1,3 @@
-import type { RecordBatch, Table, Vector } from "apache-arrow";
 import type { RGBAColor } from "../types/geometry/color";
 import { createHeatmapColorScale } from "../utils/color/heatmap";
 import {
@@ -273,23 +272,6 @@ function jsonTimeSpan(
   return [rangeMin(sid.t) * i - origin, (rangeMax(sid.t) + 1) * i - origin];
 }
 
-function arrowTimeSpan(
-  origin: number | null,
-  cols: RangeColumns,
-  j: number,
-): [number, number] {
-  if (origin === null) return [0, 0];
-  if (!cols.tMins || !cols.tMaxs || !cols.tMinCol?.isValid(j)) {
-    return ALWAYS_VISIBLE;
-  }
-  // 要求は i=1 でも、サーバは同じ値が続く区間を i=60 などにまとめて返す
-  const i = cols.is ? Number(cols.is[j]) || 1 : 1;
-  return [
-    Number(cols.tMins[j]) * i - origin,
-    (Number(cols.tMaxs[j]) + 1) * i - origin,
-  ];
-}
-
 /** 座標の求め方は utils/parser/voxelToGeometry と同じ（Senri と共通の定義） */
 export function buildTileBinary(
   json: RawResponse,
@@ -335,137 +317,6 @@ export function buildTileBinary(
         rangeMax(sid.y),
         packedColor,
         group.valueRef,
-        tStart,
-        tEnd,
-      );
-      i++;
-    }
-  }
-  buffers.startIndices[count] = count * VERTS_PER_VOXEL;
-
-  const { colors32, ...restBuffers } = buffers;
-  return {
-    count,
-    dictionary,
-    byteLength: calculateByteLength(buffers),
-    ...restBuffers,
-  };
-}
-
-// -----------------------------------------------------------------------------
-// Arrow パース
-// -----------------------------------------------------------------------------
-
-type RangeColumns = ReturnType<typeof readRangeColumns>;
-
-function resolveRowRange(
-  cols: RangeColumns,
-  j: number,
-): [number, number, number, number, number, number] {
-  const fMin = cols.fMins[j];
-  const fMax =
-    cols.fMaxCol && cols.fMaxs && cols.fMaxCol.isValid(j)
-      ? cols.fMaxs[j]
-      : fMin;
-  const xMin = cols.xMins[j];
-  const xMax =
-    cols.xMaxCol && cols.xMaxs && cols.xMaxCol.isValid(j)
-      ? cols.xMaxs[j]
-      : xMin;
-  const yMin = cols.yMins[j];
-  const yMax =
-    cols.yMaxCol && cols.yMaxs && cols.yMaxCol.isValid(j)
-      ? cols.yMaxs[j]
-      : yMin;
-  return [fMin, fMax, xMin, xMax, yMin, yMax];
-}
-
-function readRangeColumns(batch: RecordBatch) {
-  const fMaxCol = batch.getChild("fMax");
-  const xMaxCol = batch.getChild("xMax");
-  const yMaxCol = batch.getChild("yMax");
-  const tMinCol = batch.getChild("tMin");
-  return {
-    numRows: batch.numRows,
-    zs: batch.getChild("z")?.toArray() as Uint8Array,
-    fMins: batch.getChild("fMin")?.toArray() as Int32Array,
-    fMaxCol,
-    fMaxs: fMaxCol?.toArray() as Int32Array,
-    xMins: batch.getChild("xMin")?.toArray() as Uint32Array,
-    xMaxCol,
-    xMaxs: xMaxCol?.toArray() as Uint32Array,
-    yMins: batch.getChild("yMin")?.toArray() as Uint32Array,
-    yMaxCol,
-    yMaxs: yMaxCol?.toArray() as Uint32Array,
-    tMinCol,
-    tMins: tMinCol?.toArray() as BigInt64Array | undefined,
-    tMaxs: batch.getChild("tMax")?.toArray() as BigInt64Array | undefined,
-    is: batch.getChild("i")?.toArray() as BigInt64Array | undefined,
-  };
-}
-
-export function buildTileBinaryFromArrow(
-  table: Table,
-  req: Pick<TileJobRequest, "heatmapDomain" | "defaultColor" | "timeOrigin">,
-): TileBinary {
-  const batches = table.batches.map(readRangeColumns);
-  const count = table.numRows;
-
-  if (count === 0) return EMPTY_TILE;
-
-  const origin = req.timeOrigin;
-  const buffers = allocateCellBuffers(count, origin !== null);
-  const colorScratch = new Uint8Array(4);
-  const colorScratch32 = new Uint32Array(colorScratch.buffer);
-
-  let i = 0;
-  let dictionary: unknown[] = [];
-  let dictionaryColors: (RGBAColor | undefined)[] = [];
-  let dictionaryLoaded = false;
-
-  for (const [batchIndex, batch] of table.batches.entries()) {
-    const cols = batches[batchIndex];
-
-    const valueVector = batch.getChild("value");
-    const valueData = valueVector?.data[0];
-    const vRefCol = valueData?.dictionary as Vector | undefined;
-    // 辞書型の toArray() は復号済みの値を返すので、添字は values から直接読む
-    const vKeys = valueData?.values as Uint32Array | undefined;
-
-    if (vRefCol) {
-      dictionary = Array.from(vRefCol.toArray());
-      dictionaryColors = buildDictionaryColors(dictionary, req.heatmapDomain);
-      dictionaryLoaded = true;
-    } else if (!dictionaryLoaded && dictionary.length === 0) {
-      dictionaryColors = buildDictionaryColors(dictionary, req.heatmapDomain);
-      dictionaryLoaded = true;
-    }
-
-    for (let j = 0; j < cols.numRows; j++) {
-      const z = cols.zs[j];
-      const [fLo, fHi, xLo, xHi, yLo, yHi] = resolveRowRange(cols, j);
-      const vKey = vKeys ? vKeys[j] : 0;
-
-      const [tStart, tEnd] = arrowTimeSpan(origin, cols, j);
-      const cellColor = dictionaryColors[vKey] ?? req.defaultColor;
-      colorScratch[0] = cellColor.r;
-      colorScratch[1] = cellColor.g;
-      colorScratch[2] = cellColor.b;
-      colorScratch[3] = cellColor.a;
-      const packedColor = colorScratch32[0];
-
-      writeCellGeometry(
-        buffers,
-        i,
-        z,
-        fLo,
-        fHi,
-        xLo,
-        xHi,
-        yLo,
-        yHi,
-        packedColor,
-        vKey,
         tStart,
         tEnd,
       );
