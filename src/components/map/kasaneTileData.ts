@@ -2,7 +2,6 @@ import { clearToken, ensureToken } from "../../api/kasane/auth";
 import { kasaneConfig } from "../../api/kasane/config";
 import type {
   ExecuteQueryRequest,
-  QueryNode,
   RangeId,
   TableDataType,
 } from "../../api/kasane/types";
@@ -52,7 +51,7 @@ export function tileOutputZoom(tileZ: number, maxZoom: number): number {
 }
 
 export type MergedQuery = {
-  query: QueryNode;
+  layers: Layer[];
   valueType: TableDataType | undefined;
   maxZoom: number;
   key: string;
@@ -98,13 +97,13 @@ function fingerprint(text: string): string {
 }
 
 function createMergedQuery(layers: Layer[]): MergedQuery | null {
-  const query = buildMergedQuery(layers);
-  if (!query) return null;
+  const canonical = buildMergedQuery(layers);
+  if (!canonical) return null;
   return {
-    query,
+    layers,
     valueType: mergedValueType(layers),
     maxZoom: Math.max(...layers.map((l) => l.table.max_zoom_level)),
-    key: fingerprint(JSON.stringify(query)),
+    key: fingerprint(JSON.stringify(canonical)),
     isTemporal: layers.some(isTemporalLayer),
     sources: layers.filter(isTemporalLayer).map((l) => ({
       database: l.table.database,
@@ -173,7 +172,7 @@ function buildJobRequest(
 
   const body: ExecuteQueryRequest = {
     spatial_ids: [spatialId],
-    query: wrapZoomOut(merged.query, outputZoom),
+    query: buildMergedQuery(merged.layers, outputZoom),
     value_type: merged.valueType ?? null,
   };
 

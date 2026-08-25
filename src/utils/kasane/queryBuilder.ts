@@ -41,9 +41,8 @@ function wrapEnumMapping(input: QueryNode, layer: Layer): QueryNode {
 }
 
 /** falloff は Presence に適用できない */
-function wrapBuffer(input: QueryNode, layer: Layer): QueryNode {
+function wrapBuffer(input: QueryNode, layer: Layer, z: number): QueryNode {
   if (isPresenceLayer(layer)) return input;
-  const z = layer.table.max_zoom_level;
   const { x, y, f } = layer.buffer;
   let node = input;
   if (x > 0) {
@@ -97,29 +96,36 @@ function wrapNumericScale(input: QueryNode, layer: Layer): QueryNode {
   return node;
 }
 
-export function buildLayerQuery(layer: Layer): QueryNode {
+export function buildLayerQuery(layer: Layer, outputZoom?: number): QueryNode {
   const source: QueryNode = {
     type: "source",
     database: layer.table.database,
     table: layer.table.name,
   };
   const mapped = isEnumLayer(layer) ? wrapEnumMapping(source, layer) : source;
-  return wrapNumericScale(wrapBuffer(mapped, layer), layer);
+  const zoomed =
+    outputZoom === undefined ? mapped : wrapZoomOut(mapped, outputZoom);
+  const bufferZoom = outputZoom ?? layer.table.max_zoom_level;
+  return wrapNumericScale(wrapBuffer(zoomed, layer, bufferZoom), layer);
 }
 
-export function buildMergedQuery(layers: Layer[]): QueryNode | null {
+export function buildMergedQuery(
+  layers: Layer[],
+  outputZoom?: number,
+): QueryNode | null {
   if (layers.length === 0) return null;
   const mergeDefault = mergeDefaultFor(mergedValueType(layers));
-  return layers.map(buildLayerQuery).reduce((left, right) => ({
-    type: "merge",
-    left,
-    right,
-    default: mergeDefault,
-    policy: MERGE_POLICY,
-  }));
+  return layers
+    .map((layer) => buildLayerQuery(layer, outputZoom))
+    .reduce((left, right) => ({
+      type: "merge",
+      left,
+      right,
+      default: mergeDefault,
+      policy: MERGE_POLICY,
+    }));
 }
 
-/** merge の外側に付ける。falloff は元の解像度のままで、返る件数だけ減る */
 export function wrapZoomOut(query: QueryNode, z: number): QueryNode {
   return { type: "zoomOut", input: query, z, policy: MERGE_POLICY };
 }

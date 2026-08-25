@@ -164,3 +164,49 @@ describe("値域の正規化", () => {
     expect(buildLayerQuery(scaled(10, 40, presence)).type).toBe("source");
   });
 });
+
+describe("zoomOut の位置", () => {
+  it("outputZoom を渡すと source の直後に zoomOut が入る", () => {
+    const layer: Layer = {
+      ...createLayer(intTable),
+      buffer: { x: 3, y: 0, f: 0 },
+    };
+    const query = buildLayerQuery(layer, 19);
+    expect(query.type).toBe("falloffX");
+    expect(query.input.type).toBe("zoomOut");
+    expect(query.input.z).toBe(19);
+    expect(query.input.input.type).toBe("source");
+  });
+
+  it("falloff の z も outputZoom に合わせる", () => {
+    const layer: Layer = {
+      ...createLayer(intTable),
+      buffer: { x: 3, y: 0, f: 0 },
+    };
+    expect(buildLayerQuery(layer, 19).z).toBe(19);
+    // 渡さなければ従来どおりテーブルの max_zoom_level
+    expect(buildLayerQuery(layer).z).toBe(25);
+  });
+
+  it("Enum は文字列のままでは畳めないので mapValues の後に置く", () => {
+    let node = buildLayerQuery(createLayer(enumTable), 19);
+    while (node.type !== "zoomOut") node = node.input;
+    expect(node.input.type).toBe("mapValues");
+    expect(node.input.input.type).toBe("source");
+  });
+
+  it("outputZoom を渡さなければ zoomOut を入れない", () => {
+    expect(
+      JSON.stringify(buildLayerQuery(createLayer(intTable))),
+    ).not.toContain("zoomOut");
+  });
+
+  it("レイヤーごとに zoomOut が入り、merge は畳んだ後に効く", () => {
+    const layers = [createLayer(intTable), createLayer(intTable)];
+    const query = buildMergedQuery(layers, 19);
+    expect(query.type).toBe("merge");
+    for (const side of [query.left, query.right]) {
+      expect(JSON.stringify(side)).toContain('"zoomOut"');
+    }
+  });
+});
