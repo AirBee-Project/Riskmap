@@ -124,8 +124,9 @@
 
   &:hover,
   &:focus-visible {
-    border-color: #16a34a;
     outline: none;
+    border-color: #096b63;
+    background: #096b63;
   }
 }
 

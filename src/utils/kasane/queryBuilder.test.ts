@@ -210,3 +210,47 @@ describe("zoomOut の位置", () => {
     }
   });
 });
+
+describe("建物レイヤーの元データ除去", () => {
+  const bldgTable: TableRef = {
+    ...intTable,
+    database: "plateau2",
+    name: "bldg_risk",
+  };
+  const tranTable: TableRef = {
+    ...intTable,
+    database: "plateau2",
+    name: "tran_risk",
+  };
+  const buffered = (table: TableRef): Layer => ({
+    ...createLayer(table),
+    buffer: { x: 5, y: 5, f: 3 },
+  });
+
+  it("bldg_ で始まるテーブルは difference で元セルを引く", () => {
+    const query = buildLayerQuery(buffered(bldgTable), 19);
+    expect(query.type).toBe("difference");
+    expect(query.left.type).toBe("falloffF");
+    expect(query.right.type).toBe("zoomOut");
+  });
+
+  it("引く相手は zoomOut 後のセルで、解像度を揃える", () => {
+    const query = buildLayerQuery(buffered(bldgTable), 19);
+    expect(query.right.z).toBe(19);
+  });
+
+  it("建物以外は引かない", () => {
+    expect(buildLayerQuery(buffered(tranTable), 19).type).toBe("falloffF");
+    expect(buildLayerQuery(buffered(intTable), 19).type).toBe("falloffF");
+  });
+
+  it("バッファが無い建物は左右が同じになり、何も残らない", () => {
+    const noBufferBldg: Layer = {
+      ...createLayer(bldgTable),
+      buffer: { x: 0, y: 0, f: 0 },
+    };
+    const query = buildLayerQuery(noBufferBldg, 19);
+    expect(query.type).toBe("difference");
+    expect(query.left).toEqual(query.right);
+  });
+});

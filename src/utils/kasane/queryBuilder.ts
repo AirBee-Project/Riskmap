@@ -96,6 +96,16 @@ function wrapNumericScale(input: QueryNode, layer: Layer): QueryNode {
   return node;
 }
 
+const BUILDING_TABLE_PREFIX = "bldg_";
+
+function isBuildingLayer(layer: Layer): boolean {
+  return layer.table.name.startsWith(BUILDING_TABLE_PREFIX);
+}
+
+function subtractSource(buffered: QueryNode, source: QueryNode): QueryNode {
+  return { type: "difference", left: buffered, right: source };
+}
+
 export function buildLayerQuery(layer: Layer, outputZoom?: number): QueryNode {
   const source: QueryNode = {
     type: "source",
@@ -106,7 +116,11 @@ export function buildLayerQuery(layer: Layer, outputZoom?: number): QueryNode {
   const zoomed =
     outputZoom === undefined ? mapped : wrapZoomOut(mapped, outputZoom);
   const bufferZoom = outputZoom ?? layer.table.max_zoom_level;
-  return wrapNumericScale(wrapBuffer(zoomed, layer, bufferZoom), layer);
+  const buffered = wrapBuffer(zoomed, layer, bufferZoom);
+  const shell = isBuildingLayer(layer)
+    ? subtractSource(buffered, zoomed)
+    : buffered;
+  return wrapNumericScale(shell, layer);
 }
 
 export function buildMergedQuery(
