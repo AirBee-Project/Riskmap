@@ -4,7 +4,10 @@ import type {
   TableDataType,
 } from "../../api/kasane/types";
 import {
+  COLOR_SCALE_MAX,
+  COLOR_SCALE_MIN,
   isEnumLayer,
+  isNumericLayer,
   isPresenceLayer,
   type Layer,
 } from "../../stores/layerStore";
@@ -73,6 +76,27 @@ function wrapBuffer(input: QueryNode, layer: Layer): QueryNode {
   return node;
 }
 
+function mathValues(
+  input: QueryNode,
+  operator: "add" | "multiply",
+  operand: number,
+): QueryNode {
+  return { type: "mathValues", input, operator, operand };
+}
+
+function wrapNumericScale(input: QueryNode, layer: Layer): QueryNode {
+  if (!isNumericLayer(layer)) return input;
+
+  const { min, max } = layer.numericScale;
+  if (min === COLOR_SCALE_MIN && max === COLOR_SCALE_MAX) return input;
+
+  const gain = (max - min) / (COLOR_SCALE_MAX - COLOR_SCALE_MIN);
+  let node = input;
+  if (gain !== 1) node = mathValues(node, "multiply", gain);
+  if (min !== 0) node = mathValues(node, "add", min);
+  return node;
+}
+
 export function buildLayerQuery(layer: Layer): QueryNode {
   const source: QueryNode = {
     type: "source",
@@ -80,7 +104,7 @@ export function buildLayerQuery(layer: Layer): QueryNode {
     table: layer.table.name,
   };
   const mapped = isEnumLayer(layer) ? wrapEnumMapping(source, layer) : source;
-  return wrapBuffer(mapped, layer);
+  return wrapNumericScale(wrapBuffer(mapped, layer), layer);
 }
 
 export function buildMergedQuery(layers: Layer[]): QueryNode | null {

@@ -102,13 +102,65 @@ describe("値の型", () => {
     expect(mergedValueType(layers)).toBe("Int");
   });
 
-  it("Float が混ざると型の混在として検出する", () => {
-    const floatLayer = createLayer({
+  it("Presence が混ざると型の混在として検出する", () => {
+    const presenceLayer = createLayer({
       ...intTable,
-      name: "population",
-      data_type: "Float",
+      name: "route",
+      data_type: "Presence",
+      constraints: null,
     });
-    const layers = [createLayer(intTable), floatLayer];
+    const layers = [createLayer(intTable), presenceLayer];
     expect(mergedValueType(layers)).toBeUndefined();
+  });
+});
+
+describe("値域の正規化", () => {
+  const scaled = (min: number, max: number, table = intTable): Layer => ({
+    ...createLayer(table),
+    buffer: { x: 0, y: 0, f: 0 },
+    numericScale: { fn: "linear", min, max },
+  });
+
+  it("既定の 0-100 のままなら mathValues を積まない", () => {
+    expect(buildLayerQuery(scaled(0, 100)).type).toBe("source");
+  });
+
+  it("0-100 を 10-40 へ写す", () => {
+    const query = buildLayerQuery(scaled(10, 40));
+    // add(10) ← multiply(0.3) ← source
+    expect(query.type).toBe("mathValues");
+    expect(query.operator).toBe("add");
+    expect(query.operand).toBe(10);
+    expect(query.input.operator).toBe("multiply");
+    expect(query.input.operand).toBeCloseTo(0.3, 12);
+    expect(query.input.input.type).toBe("source");
+  });
+
+  it("下限が 0 のままなら add を積まない", () => {
+    const query = buildLayerQuery(scaled(0, 50));
+    expect(query.operator).toBe("multiply");
+    expect(query.operand).toBeCloseTo(0.5, 12);
+    expect(query.input.type).toBe("source");
+  });
+
+  it("falloff の後段に掛ける", () => {
+    const layer: Layer = {
+      ...createLayer(intTable),
+      buffer: { x: 3, y: 0, f: 0 },
+      numericScale: { fn: "linear", min: 0, max: 50 },
+    };
+    const query = buildLayerQuery(layer);
+    expect(query.type).toBe("mathValues");
+    expect(query.input.type).toBe("falloffX");
+  });
+
+  it("Presence には掛けない", () => {
+    const presence = {
+      ...intTable,
+      name: "route",
+      data_type: "Presence",
+      constraints: null,
+    } as TableRef;
+    expect(buildLayerQuery(scaled(10, 40, presence)).type).toBe("source");
   });
 });
