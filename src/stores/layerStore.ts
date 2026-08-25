@@ -68,7 +68,7 @@ export function createLayer(table: TableRef): Layer {
 }
 
 export function isNumericLayer(layer: Layer): boolean {
-  return layer.table.data_type === "Int" || layer.table.data_type === "Float";
+  return layer.table.data_type === "Int";
 }
 
 export function isEnumLayer(layer: Layer): boolean {

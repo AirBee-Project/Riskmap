@@ -3,7 +3,6 @@ import { z } from "zod";
 export const TableDataTypeSchema = z.enum([
   "Text",
   "Int",
-  "Float",
   "Boolean",
   "Enum",
   "Presence",
@@ -65,11 +64,6 @@ export const TableConstraintsSchema = z.union([
   }),
   z.object({
     type: z.literal("Int"),
-    min: z.number().nullish(),
-    max: z.number().nullish(),
-  }),
-  z.object({
-    type: z.literal("Float"),
     min: z.number().nullish(),
     max: z.number().nullish(),
   }),

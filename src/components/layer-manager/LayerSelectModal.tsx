@@ -10,7 +10,6 @@ const MIN_ROWS = 9;
 const BADGE_CLASS: Partial<Record<TableDataType, string>> = {
   Int: styles.badgeInt,
   Enum: styles.badgeEnum,
-  Float: styles.badgeFloat,
 };
 
 function TypeBadge({ dataType }: { dataType: TableDataType }) {

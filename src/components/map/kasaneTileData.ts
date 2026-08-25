@@ -135,8 +135,7 @@ export function createMergedQueries(layers: Layer[]): MergedQuery[] {
 function heatmapDomainFor(
   dataType: TableDataType | undefined,
 ): [number, number] | null {
-  const isHeatmap =
-    dataType === undefined || dataType === "Int" || dataType === "Float";
+  const isHeatmap = dataType === undefined || dataType === "Int";
   return isHeatmap ? HEATMAP_DOMAIN : null;
 }
 
