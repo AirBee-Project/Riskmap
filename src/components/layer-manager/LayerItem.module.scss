@@ -120,6 +120,13 @@
   border: 1px solid #111827;
   border-radius: 50%;
   background: #ffffff;
+  touch-action: none;
+
+  &:hover,
+  &:focus-visible {
+    border-color: #16a34a;
+    outline: none;
+  }
 }
 
 .colorBar {

@@ -5,7 +5,7 @@ import {
   IconRefresh,
   IconTrash,
 } from "@tabler/icons-react";
-import { useState } from "react";
+import { type RefObject, useRef, useState } from "react";
 import {
   type BufferConfig,
   COLOR_SCALE_MAX,
@@ -188,16 +188,73 @@ type NumericScaleEditorProps = {
   onMaxChange: (value: string) => void;
 };
 
+const clampScale = (v: number) =>
+  Math.max(COLOR_SCALE_MIN, Math.min(COLOR_SCALE_MAX, v));
+
+type ScaleHandleProps = {
+  value: number;
+  top: string;
+  label: string;
+  onChange: (value: string) => void;
+  trackRef: RefObject<HTMLDivElement | null>;
+};
+
+function ScaleHandle({
+  value,
+  top,
+  label,
+  onChange,
+  trackRef,
+}: ScaleHandleProps) {
+  const dragging = useRef(false);
+
+  const emit = (clientX: number) => {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0) return;
+    const ratio = (clientX - rect.left) / rect.width;
+    const span = COLOR_SCALE_MAX - COLOR_SCALE_MIN;
+    onChange(String(Math.round(clampScale(COLOR_SCALE_MIN + ratio * span))));
+  };
+
+  return (
+    <div
+      className={styles.graphHandle}
+      style={{ left: `${value}%`, top }}
+      role="slider"
+      tabIndex={0}
+      aria-label={label}
+      aria-valuemin={COLOR_SCALE_MIN}
+      aria-valuemax={COLOR_SCALE_MAX}
+      aria-valuenow={value}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragging.current = true;
+        emit(e.clientX);
+      }}
+      onPointerMove={(e) => dragging.current && emit(e.clientX)}
+      onPointerUp={(e) => {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+        dragging.current = false;
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        e.preventDefault();
+        const step = (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 10 : 1);
+        onChange(String(clampScale(value + step)));
+      }}
+    />
+  );
+}
+
 function NumericScaleEditor({
   min,
   max,
   onMinChange,
   onMaxChange,
 }: NumericScaleEditorProps) {
-  const clamp = (v: number) =>
-    Math.max(COLOR_SCALE_MIN, Math.min(COLOR_SCALE_MAX, v));
-  const x1 = clamp(toNumber(min, COLOR_SCALE_MIN));
-  const x2 = clamp(toNumber(max, COLOR_SCALE_MAX));
+  const trackRef = useRef<HTMLDivElement>(null);
+  const x1 = clampScale(toNumber(min, COLOR_SCALE_MIN));
+  const x2 = clampScale(toNumber(max, COLOR_SCALE_MAX));
 
   return (
     <>
@@ -229,7 +286,7 @@ function NumericScaleEditor({
         </label>
       </div>
 
-      <div className={styles.graph}>
+      <div className={styles.graph} ref={trackRef}>
         <svg
           className={styles.graphLine}
           viewBox="0 0 100 40"
@@ -239,13 +296,19 @@ function NumericScaleEditor({
         >
           <line x1={x1} y1={40} x2={x2} y2={0} />
         </svg>
-        <span
-          className={styles.graphHandle}
-          style={{ left: `${x1}%`, top: "100%" }}
+        <ScaleHandle
+          value={x1}
+          top="100%"
+          label="最小値"
+          onChange={onMinChange}
+          trackRef={trackRef}
         />
-        <span
-          className={styles.graphHandle}
-          style={{ left: `${x2}%`, top: 0 }}
+        <ScaleHandle
+          value={x2}
+          top="0"
+          label="最大値"
+          onChange={onMaxChange}
+          trackRef={trackRef}
         />
       </div>
 
