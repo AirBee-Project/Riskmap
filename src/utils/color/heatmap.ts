@@ -1,4 +1,4 @@
-import type { RGBAColor } from "../../types/geometry/color";
+import type { RGBAColor } from "../../types/color";
 
 type ColorConverter = (value: number) => RGBAColor;
 

@@ -6,13 +6,13 @@ import { TimePanel } from "./components/time-manager";
 export default function App() {
   return (
     <div>
-      {/* 左パネル: レイヤーの追加とクエリ編集 */}
+      {/* テーブルとクエリパネル */}
       <LayerPanel />
 
-      {/* timebar */}
+      {/* タイムバー */}
       <TimePanel />
 
-      {/* 表示設定は歯車に収納する */}
+      {/* 設定（常時収納） */}
       <div
         style={{
           position: "absolute",
@@ -24,7 +24,7 @@ export default function App() {
         <DrawModeToolbar collapsible />
       </div>
 
-      {/* map */}
+      {/* 地図部分 */}
       <MapContainer />
     </div>
   );

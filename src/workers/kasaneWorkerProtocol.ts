@@ -1,5 +1,5 @@
 import type { Segment } from "../tracing/tileTrace";
-import type { RGBAColor } from "../types/geometry/color";
+import type { RGBAColor } from "../types/color";
 
 /** 時間フィルタの番兵。相対秒なのでこの幅を超える区間は存在しない */
 export const TIME_LIMIT = 1e9;

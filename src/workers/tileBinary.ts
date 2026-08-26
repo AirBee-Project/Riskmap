@@ -1,4 +1,4 @@
-import type { RGBAColor } from "../types/geometry/color";
+import type { RGBAColor } from "../types/color";
 import { createHeatmapColorScale } from "../utils/color/heatmap";
 import {
   EMPTY_TILE,

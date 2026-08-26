@@ -1,7 +1,7 @@
 // workerでの変換テスト用に、voxelの座標を展開する関数を定義
 
-import type { RGBAColor } from "../../types/geometry/color";
-import type { VoxelGeometry } from "../../types/geometry/voxelGeometry";
+import type { RGBAColor } from "../../types/color";
+import type { VoxelGeometry } from "../../types/voxelGeometry";
 
 /** 空間IDを展開した1ボクセル。範囲表現は min/max に正規化済み */
 export interface SpatialVoxel {

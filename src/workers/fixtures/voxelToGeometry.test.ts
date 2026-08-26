@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { RGBAColor } from "../../types/geometry/color";
+import type { RGBAColor } from "../../types/color";
 import type { SpatialVoxel } from "./voxelToGeometry";
 import { voxelToGeometry, voxelToIdString } from "./voxelToGeometry";
 
