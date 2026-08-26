@@ -15,8 +15,8 @@ import {
   type Layer,
   useLayerStore,
 } from "../../stores/layerStore";
-import IconButton from "../feature-manager/common-ui/IconButton";
 import ColorScaleBar from "./ColorScaleBar";
+import IconButton from "./IconButton";
 import styles from "./LayerItem.module.scss";
 
 type LayerItemProps = {
