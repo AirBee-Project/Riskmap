@@ -23,6 +23,18 @@ export function mergeDefaultFor(
 
 const BUFFER_POLICY: MergePolicyKind = "max";
 
+/** falloff の基準ズーム。*/
+export const BUFFER_Z = 23;
+
+/** extrude で高さを揃えるか */
+export const RISK_HEIGHT_ENABLED: boolean = true;
+
+/** extrude の基準ズーム*/
+export const RISK_HEIGHT_Z = 23;
+
+/** extrude で積み重ねるマスの個数 */
+export const RISK_HEIGHT_COUNT = 20;
+
 /** merge は型が混ざると 400 になる。Enum は mapValues で Int 化するので Int 扱い */
 export function effectiveValueType(layer: Layer): TableDataType {
   return isEnumLayer(layer) ? "Int" : layer.table.data_type;
@@ -115,8 +127,7 @@ export function buildLayerQuery(layer: Layer, outputZoom?: number): QueryNode {
   const mapped = isEnumLayer(layer) ? wrapEnumMapping(source, layer) : source;
   const zoomed =
     outputZoom === undefined ? mapped : wrapZoomOut(mapped, outputZoom);
-  const bufferZoom = outputZoom ?? layer.table.max_zoom_level;
-  const buffered = wrapBuffer(zoomed, layer, bufferZoom);
+  const buffered = wrapBuffer(zoomed, layer, BUFFER_Z);
   const shell = isBuildingLayer(layer)
     ? subtractSource(buffered, zoomed)
     : buffered;
@@ -129,7 +140,7 @@ export function buildMergedQuery(
 ): QueryNode | null {
   if (layers.length === 0) return null;
   const mergeDefault = mergeDefaultFor(mergedValueType(layers));
-  return layers
+  const merged = layers
     .map((layer) => buildLayerQuery(layer, outputZoom))
     .reduce((left, right) => ({
       type: "merge",
@@ -138,6 +149,15 @@ export function buildMergedQuery(
       default: mergeDefault,
       policy: MERGE_POLICY,
     }));
+  if (outputZoom === undefined || !RISK_HEIGHT_ENABLED) return merged;
+  return {
+    type: "extrudeF",
+    input: merged,
+    z: RISK_HEIGHT_Z,
+    start: 0,
+    end: RISK_HEIGHT_COUNT - 1,
+    policy: MERGE_POLICY,
+  };
 }
 
 export function wrapZoomOut(query: QueryNode, z: number): QueryNode {

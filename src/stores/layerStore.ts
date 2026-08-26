@@ -27,7 +27,7 @@ export type Layer = {
   enumScale: EnumColorScale;
 };
 
-export const DEFAULT_BUFFER: BufferConfig = { x: 5, y: 5, f: 3 };
+export const DEFAULT_BUFFER: BufferConfig = { x: 5, y: 5, f: 0 };
 
 /** 時間テーブルは falloff の対象セルが時刻ぶん増えるため、既定では膨らませない */
 export const NO_BUFFER: BufferConfig = { x: 0, y: 0, f: 0 };

@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { TableRef } from "../../api/kasane/types";
 import { createLayer, type Layer } from "../../stores/layerStore";
 import {
+  BUFFER_Z,
   buildLayerQuery,
   buildMergedQuery,
   mergedValueType,
+  RISK_HEIGHT_COUNT,
+  RISK_HEIGHT_Z,
 } from "./queryBuilder";
 
 const intTable: TableRef = {
@@ -47,7 +50,7 @@ describe("buildLayerQuery", () => {
     const query = buildLayerQuery(layer);
     expect(query.type).toBe("falloffF");
     expect(query.radius).toBe(2);
-    expect(query.z).toBe(25);
+    expect(query.z).toBe(BUFFER_Z);
     expect(query.policy).toBe("max");
     expect(query.input.type).toBe("falloffX");
     expect(query.input.radius).toBe(3);
@@ -178,14 +181,14 @@ describe("zoomOut の位置", () => {
     expect(query.input.input.type).toBe("source");
   });
 
-  it("falloff の z も outputZoom に合わせる", () => {
+  it("falloff の z は BUFFER_Z 固定で、画面のズームに依存しない", () => {
     const layer: Layer = {
       ...createLayer(intTable),
       buffer: { x: 3, y: 0, f: 0 },
     };
-    expect(buildLayerQuery(layer, 19).z).toBe(19);
-    // 渡さなければ従来どおりテーブルの max_zoom_level
-    expect(buildLayerQuery(layer).z).toBe(25);
+    expect(buildLayerQuery(layer, 19).z).toBe(BUFFER_Z);
+    expect(buildLayerQuery(layer, 25).z).toBe(BUFFER_Z);
+    expect(buildLayerQuery(layer).z).toBe(BUFFER_Z);
   });
 
   it("Enum は文字列のままでは畳めないので mapValues の後に置く", () => {
@@ -203,7 +206,7 @@ describe("zoomOut の位置", () => {
 
   it("レイヤーごとに zoomOut が入り、merge は畳んだ後に効く", () => {
     const layers = [createLayer(intTable), createLayer(intTable)];
-    const query = buildMergedQuery(layers, 19);
+    const query = buildMergedQuery(layers, 19).input;
     expect(query.type).toBe("merge");
     for (const side of [query.left, query.right]) {
       expect(JSON.stringify(side)).toContain('"zoomOut"');
@@ -252,5 +255,19 @@ describe("建物レイヤーの元データ除去", () => {
     const query = buildLayerQuery(noBufferBldg, 19);
     expect(query.type).toBe("difference");
     expect(query.left).toEqual(query.right);
+  });
+});
+
+describe("高さの統一", () => {
+  it("merge の後に extrudeF を積み、個数ぶんのマスにする", () => {
+    const query = buildMergedQuery([createLayer(intTable)], 19);
+    expect(query.type).toBe("extrudeF");
+    expect(query.z).toBe(RISK_HEIGHT_Z);
+    expect(query.start).toBe(0);
+    expect(query.end).toBe(RISK_HEIGHT_COUNT - 1);
+  });
+
+  it("outputZoom を渡さなければ extrudeF を積まない", () => {
+    expect(buildMergedQuery([createLayer(intTable)]).type).not.toBe("extrudeF");
   });
 });

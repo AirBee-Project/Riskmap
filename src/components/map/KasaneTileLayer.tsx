@@ -141,7 +141,8 @@ export function useKasaneTileLayer() {
         maxZoom: merged.maxZoom,
         zoomOffset: QUERY_ZOOM_OFFSET,
         zRange: Z_RANGE,
-        tileSize: 256,
+        //タイルの大きさ
+        tileSize: 256 * 2,
         TilesetClass: CenterFirstTileset,
         maxCacheByteSize: MAX_CACHE_BYTES,
         // 表示中の窓を優先し、先読みが描画中のタイル取得を止めないようにする

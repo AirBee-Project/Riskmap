@@ -109,7 +109,7 @@ export function createVoxelLayer(
       shininess: 1,
       specularColor: [0, 0, 0],
     },
-    // 箱自身の裏側の壁を描かない。
+    // ボクセルの裏まで描画するか（, depthWriteEnabled: true）
     parameters: { cullMode: "back" },
     // 有効にするとボクセル数ぶんの picking color を作るので、使わないときは切る
     pickable,
