@@ -4,7 +4,6 @@ import { useEffect, useMemo, useRef } from "react";
 import { Map as MapGL } from "react-map-gl/maplibre";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useMapStore } from "../../stores/mapStore";
-import { useSpatialIdGroupStore } from "../../stores/spatialIdGroupStores";
 import { flushPendingPaints } from "../../tracing/tileTrace";
 import { requestGeoidHeight } from "../../workers/geoidClient";
 import { useKasaneTileLayer } from "./KasaneTileLayer";
@@ -16,7 +15,7 @@ export default function MapContainer() {
   const setViewState = useMapStore((state) => state.setViewState);
   const isAutoRotating = useMapStore((state) => state.isAutoRotating);
   const setGeoidHeight = useMapStore((state) => state.setGeoidHeight);
-  const pickable = useSpatialIdGroupStore((state) => state.pickable);
+  const pickable = useMapStore((state) => state.pickable);
 
   // ジオイド高の動的更新（専用Workerで計算し、メインスレッドをブロックしない）
   useEffect(() => {

@@ -1,7 +1,7 @@
 import { TileLayer, _Tileset2D as Tileset2D } from "@deck.gl/geo-layers";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useLayerStore } from "../../stores/layerStore";
-import { useSpatialIdGroupStore } from "../../stores/spatialIdGroupStores";
+import { useMapStore } from "../../stores/mapStore";
 import { useTimeStore } from "../../stores/timeStore";
 import type { TileBinary } from "../../workers/kasaneWorkerProtocol";
 import { createVoxelLayer, timeFilterRange } from "./kasaneSublayers";
@@ -66,7 +66,7 @@ export function useKasaneTileLayer() {
   const queryRevision = useLayerStore((s) => s.queryRevision);
   const cacheRevision = useLayerStore((s) => s.cacheRevision);
   const setLoading = useLayerStore((s) => s.setLoading);
-  const pickable = useSpatialIdGroupStore((s) => s.pickable);
+  const pickable = useMapStore((s) => s.pickable);
   const currentTime = useTimeStore((s) => s.currentTime);
   const isPlaying = useTimeStore((s) => s.isPlaying);
   const setTimeRange = useTimeStore((s) => s.setTimeRange);

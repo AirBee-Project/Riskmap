@@ -117,12 +117,14 @@ export function createVoxelLayer(
   });
 }
 
-/** binary attributes ではボクセルごとのオブジェクトが無いので index から引く */
+/**
+ * binary attributes ではボクセルごとのオブジェクトが無いので index から引く。
+ */
 export function pickedVoxelInfo(info: {
   index: number;
-  layer?: { props: { data?: unknown } } | null;
+  sourceLayer?: { props: { data?: unknown } } | null;
 }): { voxelId: string; value: unknown } | null {
-  const data = info.layer?.props?.data as TileVoxelData | undefined;
+  const data = info.sourceLayer?.props?.data as TileVoxelData | undefined;
   if (!data?.payload) return null;
   return voxelInfoAt(data.payload, info.index);
 }
