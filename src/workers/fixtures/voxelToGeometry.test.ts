@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RGBAColor } from "../../types/geometry/color";
-import type { SpatialIdGroup } from "../../types/geometry/spatioTemporalId/spatialIdGroup";
-import type { SpatialVoxel } from "./spatialIdToVoxels";
-import {
-  spatialIdGroupToGeometries,
-  voxelToGeometry,
-  voxelToIdString,
-} from "./voxelToGeometry";
+import type { SpatialVoxel } from "./voxelToGeometry";
+import { voxelToGeometry, voxelToIdString } from "./voxelToGeometry";
 
 describe("voxelToGeometry", () => {
   const dummyColor: RGBAColor = { r: 15, g: 118, b: 110, a: 255 };
@@ -108,76 +103,37 @@ describe("voxelToGeometry", () => {
       expect(geometry.altitude).toBe(32768);
       expect(geometry.elevation).toBe(65536);
     });
-  });
+    describe("緯度", () => {
+      const latAt = (y: number, z = 10): number =>
+        voxelToGeometry(
+          { z, fMin: 0, fMax: 0, xMin: 0, xMax: 0, yMin: y, yMax: y },
+          dummyColor,
+        ).points[0][1];
 
-  describe("spatialIdGroupToGeometries", () => {
-    it("グループ内の複数の空間IDを正しくボクセル幾何に変換できること", () => {
-      const group: SpatialIdGroup = {
-        id: "group-1",
-        color: dummyColor,
-        spatialIds: [
-          {
-            z: 10,
-            f: 5,
-            x: 100,
-            y: 200,
-          },
-          {
-            z: 10,
-            f: 6,
-            x: 101,
-            y: 201,
-          },
-        ],
+      const specYIndex = (latDeg: number, z: number): number => {
+        const lat = (latDeg * Math.PI) / 180;
+        const n = 2 ** z;
+        return Math.floor(
+          (n / 2) * (1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI),
+        );
       };
 
-      const geometries = spatialIdGroupToGeometries(group, true);
-      expect(geometries).toHaveLength(2);
-      expect(geometries[0].voxelId).toBe("10/5/100/200");
-      expect(geometries[1].voxelId).toBe("10/6/101/201");
-      expect(geometries[0].color).toEqual(dummyColor);
-      expect(geometries[1].color).toEqual(dummyColor);
-    });
+      it("仕様書 2.4.2 の y インデックス算出式と往復すること", () => {
+        for (const z of [1, 10, 18]) {
+          const last = 2 ** z - 1;
+          for (const y of [0, 1, Math.floor(last / 2), last]) {
+            // タイル中心の緯度を順変換に通すと元の y に戻る
+            const center = (latAt(y, z) + latAt(y + 1, z)) / 2;
+            expect(specYIndex(center, z)).toBe(y);
+          }
+        }
+      });
 
-    it("同じ空間IDに対してキャッシュが働き、色変更が動的に適用されること", () => {
-      const group1: SpatialIdGroup = {
-        id: "group-1",
-        color: dummyColor,
-        spatialIds: [
-          {
-            z: 10,
-            f: 5,
-            x: 100,
-            y: 200,
-          },
-        ],
-      };
-
-      const geometries1 = spatialIdGroupToGeometries(group1, true);
-      expect(geometries1).toHaveLength(1);
-      expect(geometries1[0].color).toEqual(dummyColor);
-
-      // 色を変更した新しいグループを作成（空間IDは同じ）
-      const newColor: RGBAColor = { r: 255, g: 0, b: 0, a: 128 };
-      const group2: SpatialIdGroup = {
-        id: "group-2",
-        color: newColor,
-        spatialIds: [
-          {
-            z: 10,
-            f: 5,
-            x: 100,
-            y: 200,
-          },
-        ],
-      };
-
-      const geometries2 = spatialIdGroupToGeometries(group2, true);
-      expect(geometries2).toHaveLength(1);
-      // キャッシュが使われているが、色は新しく指定した色になっていることを検証
-      expect(geometries2[0].color).toEqual(newColor);
-      // 重い頂点座標の配列参照は同じ（またはクローンされているが同一のデータ）であることを検証
-      expect(geometries2[0].points).toEqual(geometries1[0].points);
+      it("北端がメルカトルの限界、中央が赤道、赤道を挟んで対称であること", () => {
+        expect(latAt(0)).toBeCloseTo(85.0511287798066, 9);
+        expect(latAt(512)).toBeCloseTo(0, 9);
+        expect(latAt(200)).toBeCloseTo(-latAt(824), 9);
+      });
     });
   });
 });

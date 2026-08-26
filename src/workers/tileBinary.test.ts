@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createHeatmapColorScale } from "../utils/color/heatmap";
-import { voxelToGeometry } from "../utils/parser/voxelToGeometry";
+import { voxelToGeometry } from "./fixtures/voxelToGeometry";
 import { tileTransferables } from "./kasaneWorkerProtocol";
 import {
   buildTileBinary,

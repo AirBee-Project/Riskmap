@@ -1,8 +1,23 @@
+// workerでの変換テスト用に、voxelの座標を展開する関数を定義
+
 import type { RGBAColor } from "../../types/geometry/color";
-import type { SpatialId } from "../../types/geometry/spatioTemporalId";
-import type { SpatialIdGroup } from "../../types/geometry/spatioTemporalId/spatialIdGroup";
 import type { VoxelGeometry } from "../../types/geometry/spatioTemporalId/voxelGeometry";
-import { type SpatialVoxel, spatialIdToVoxels } from "./spatialIdToVoxels";
+
+/** 空間IDを展開した1ボクセル。範囲表現は min/max に正規化済み */
+export interface SpatialVoxel {
+  z: number;
+  fMin: number;
+  fMax: number;
+  xMin: number;
+  xMax: number;
+  yMin: number;
+  yMax: number;
+  temporalId?: {
+    i: number;
+    tMin: number;
+    tMax: number;
+  };
+}
 
 /**
  * タグ用のID作成
@@ -78,57 +93,4 @@ export function voxelToGeometry(
     startTime,
     endTime,
   };
-}
-
-const geometryCache = new Map<string, VoxelGeometry[]>();
-
-/**
- * キャッシュ用の文字列作成
- */
-function getSpatialIdCacheKey(
-  spatialId: SpatialId,
-  rangeMode: boolean,
-): string {
-  const serializeVal = (val: number | [number, number]): string => {
-    return typeof val === "number" ? String(val) : `${val[0]}:${val[1]}`;
-  };
-  const fStr = serializeVal(spatialId.f);
-  const xStr = serializeVal(spatialId.x);
-  const yStr = serializeVal(spatialId.y);
-  const spatialStr = `${spatialId.z}/${fStr}/${xStr}/${yStr}`;
-
-  if (!spatialId.temporalId) {
-    return `${spatialStr}_${rangeMode}`;
-  }
-  const tStr = serializeVal(spatialId.temporalId.t);
-  return `${spatialStr}_${spatialId.temporalId.i}/${tStr}_${rangeMode}`;
-}
-
-/**
- *座標をリスト化
- */
-export function spatialIdGroupToGeometries(
-  group: SpatialIdGroup,
-  rangeMode = true,
-): VoxelGeometry[] {
-  const result: VoxelGeometry[] = [];
-  for (const spatialId of group.spatialIds) {
-    const key = getSpatialIdCacheKey(spatialId, rangeMode);
-    const cached = geometryCache.get(key);
-    //キャッシュにデータがあった場合、色だけ上書きする
-    if (cached) {
-      for (const geom of cached) {
-        result.push({ ...geom, color: group.color });
-      }
-      continue;
-    }
-    const voxels = spatialIdToVoxels(spatialId, rangeMode);
-    const geometries = voxels.map((voxel) =>
-      voxelToGeometry(voxel, group.color),
-    );
-
-    geometryCache.set(key, geometries);
-    result.push(...geometries);
-  }
-  return result;
 }

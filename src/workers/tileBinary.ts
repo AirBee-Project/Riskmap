@@ -272,7 +272,7 @@ function jsonTimeSpan(
   return [rangeMin(sid.t) * i - origin, (rangeMax(sid.t) + 1) * i - origin];
 }
 
-/** 座標の求め方は utils/parser/voxelToGeometry と同じ（Senri と共通の定義） */
+/** 座標の求め方は fixtures/voxelToGeometry と同じ（Senri と共通の定義） */
 export function buildTileBinary(
   json: RawResponse,
   req: Pick<TileJobRequest, "heatmapDomain" | "defaultColor" | "timeOrigin">,
