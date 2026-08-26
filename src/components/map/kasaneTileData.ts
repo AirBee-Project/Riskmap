@@ -5,6 +5,7 @@ import type {
   RangeId,
   TableDataType,
 } from "../../api/kasane/types";
+import { f_min, fxy_max } from "../../constants/spatialId";
 import { isTemporalLayer, type Layer } from "../../stores/layerStore";
 import {
   epochNow,
@@ -15,10 +16,6 @@ import {
   type Segment,
   traced,
 } from "../../tracing/tileTrace";
-import {
-  f_min,
-  fxy_max,
-} from "../../types/geometry/spatioTemporalId/spatialId";
 import {
   buildMergedQuery,
   effectiveValueType,
