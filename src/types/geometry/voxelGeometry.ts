@@ -1,4 +1,4 @@
-import type { RGBAColor } from "../color";
+import type { RGBAColor } from "./color";
 
 export interface VoxelGeometry {
   points: [number, number, number][];
