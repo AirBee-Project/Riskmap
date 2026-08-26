@@ -5,7 +5,6 @@ import {
 } from "@tabler/icons-react";
 import { useState } from "react";
 import { useMapStore } from "../../stores/mapStore";
-import { useSpatialIdGroupStore } from "../../stores/spatialIdGroupStores";
 import DrawModeButton from "./DrawModeButton";
 import styles from "./DrawModeToolbar.module.scss";
 
@@ -16,8 +15,8 @@ type DrawModeToolbarProps = {
 export default function DrawModeToolbar({
   collapsible = false,
 }: DrawModeToolbarProps) {
-  const pickable = useSpatialIdGroupStore((state) => state.pickable);
-  const togglePicking = useSpatialIdGroupStore((state) => state.togglePicking);
+  const pickable = useMapStore((state) => state.pickable);
+  const togglePicking = useMapStore((state) => state.togglePicking);
 
   const isAutoRotating = useMapStore((state) => state.isAutoRotating);
   const toggleAutoRotation = useMapStore((state) => state.toggleAutoRotation);
