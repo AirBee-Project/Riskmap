@@ -3,7 +3,7 @@ import type { TableRef } from "../api/kasane/types";
 
 export type ColorScaleFunction = "linear";
 
-export type NumericColorScale = {
+export type IntColorScale = {
   fn: ColorScaleFunction;
   min: number;
   max: number;
@@ -13,7 +13,7 @@ export type EnumColorScale = {
   values: Record<string, number>;
 };
 
-export type BufferConfig = {
+export type FalloffConfig = {
   x: number;
   y: number;
   f: number;
@@ -22,15 +22,15 @@ export type BufferConfig = {
 export type Layer = {
   id: string;
   table: TableRef;
-  buffer: BufferConfig;
-  numericScale: NumericColorScale;
+  falloff: FalloffConfig;
+  intScale: IntColorScale;
   enumScale: EnumColorScale;
 };
 
-export const DEFAULT_BUFFER: BufferConfig = { x: 5, y: 5, f: 0 };
+export const DEFAULT_FALLOFF: FalloffConfig = { x: 5, y: 5, f: 0 };
 
 /** 時間テーブルは falloff の対象セルが時刻ぶん増えるため、既定では膨らませない */
-export const NO_BUFFER: BufferConfig = { x: 0, y: 0, f: 0 };
+export const NO_FALLOFF: FalloffConfig = { x: 0, y: 0, f: 0 };
 
 export const COLOR_SCALE_MIN = 0;
 export const COLOR_SCALE_MAX = 100;
@@ -57,8 +57,8 @@ export function createLayer(table: TableRef): Layer {
   return {
     id: crypto.randomUUID(),
     table,
-    buffer: { ...(table.is_temporal ? NO_BUFFER : DEFAULT_BUFFER) },
-    numericScale: {
+    falloff: { ...(table.is_temporal ? NO_FALLOFF : DEFAULT_FALLOFF) },
+    intScale: {
       fn: "linear",
       min: COLOR_SCALE_MIN,
       max: COLOR_SCALE_MAX,
@@ -67,7 +67,7 @@ export function createLayer(table: TableRef): Layer {
   };
 }
 
-export function isNumericLayer(layer: Layer): boolean {
+export function isIntLayer(layer: Layer): boolean {
   return layer.table.data_type === "Int";
 }
 

@@ -1,8 +1,8 @@
 import { IconPlus } from "@tabler/icons-react";
 import { useLayerStore } from "../../stores/layerStore";
-import LayerItem from "./LayerItem";
 import styles from "./LayerPanel.module.scss";
 import LayerSelectModal from "./LayerSelectModal";
+import LayerItem from "./layer-item/LayerItem";
 
 export default function LayerPanel() {
   const layers = useLayerStore((s) => s.layers);

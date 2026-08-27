@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { TableRef } from "../../api/kasane/types";
 import { createLayer, type Layer } from "../../stores/layerStore";
 import {
-  BUFFER_Z,
   buildLayerQuery,
   buildMergedQuery,
+  FALLOFF_Z,
   mergedValueType,
   RISK_HEIGHT_COUNT,
   RISK_HEIGHT_Z,
@@ -21,7 +21,7 @@ const intTable: TableRef = {
 
 const noBuffer = (table: TableRef): Layer => ({
   ...createLayer(table),
-  buffer: { x: 0, y: 0, f: 0 },
+  falloff: { x: 0, y: 0, f: 0 },
 });
 
 const enumTable: TableRef = {
@@ -45,12 +45,12 @@ describe("buildLayerQuery", () => {
   it("バッファ半径のある軸だけ falloff を積む", () => {
     const layer: Layer = {
       ...createLayer(intTable),
-      buffer: { x: 3, y: 0, f: 2 },
+      falloff: { x: 3, y: 0, f: 2 },
     };
     const query = buildLayerQuery(layer);
     expect(query.type).toBe("falloffF");
     expect(query.radius).toBe(2);
-    expect(query.z).toBe(BUFFER_Z);
+    expect(query.z).toBe(FALLOFF_Z);
     expect(query.policy).toBe("max");
     expect(query.input.type).toBe("falloffX");
     expect(query.input.radius).toBe(3);
@@ -120,8 +120,8 @@ describe("値の型", () => {
 describe("値域の正規化", () => {
   const scaled = (min: number, max: number, table = intTable): Layer => ({
     ...createLayer(table),
-    buffer: { x: 0, y: 0, f: 0 },
-    numericScale: { fn: "linear", min, max },
+    falloff: { x: 0, y: 0, f: 0 },
+    intScale: { fn: "linear", min, max },
   });
 
   it("既定の 0-100 のままなら mathValues を積まない", () => {
@@ -149,8 +149,8 @@ describe("値域の正規化", () => {
   it("falloff の後段に掛ける", () => {
     const layer: Layer = {
       ...createLayer(intTable),
-      buffer: { x: 3, y: 0, f: 0 },
-      numericScale: { fn: "linear", min: 0, max: 50 },
+      falloff: { x: 3, y: 0, f: 0 },
+      intScale: { fn: "linear", min: 0, max: 50 },
     };
     const query = buildLayerQuery(layer);
     expect(query.type).toBe("mathValues");
@@ -172,7 +172,7 @@ describe("zoomOut の位置", () => {
   it("outputZoom を渡すと source の直後に zoomOut が入る", () => {
     const layer: Layer = {
       ...createLayer(intTable),
-      buffer: { x: 3, y: 0, f: 0 },
+      falloff: { x: 3, y: 0, f: 0 },
     };
     const query = buildLayerQuery(layer, 19);
     expect(query.type).toBe("falloffX");
@@ -181,14 +181,14 @@ describe("zoomOut の位置", () => {
     expect(query.input.input.type).toBe("source");
   });
 
-  it("falloff の z は BUFFER_Z 固定で、画面のズームに依存しない", () => {
+  it("falloff の z は FALLOFF_Z 固定で、画面のズームに依存しない", () => {
     const layer: Layer = {
       ...createLayer(intTable),
-      buffer: { x: 3, y: 0, f: 0 },
+      falloff: { x: 3, y: 0, f: 0 },
     };
-    expect(buildLayerQuery(layer, 19).z).toBe(BUFFER_Z);
-    expect(buildLayerQuery(layer, 25).z).toBe(BUFFER_Z);
-    expect(buildLayerQuery(layer).z).toBe(BUFFER_Z);
+    expect(buildLayerQuery(layer, 19).z).toBe(FALLOFF_Z);
+    expect(buildLayerQuery(layer, 25).z).toBe(FALLOFF_Z);
+    expect(buildLayerQuery(layer).z).toBe(FALLOFF_Z);
   });
 
   it("Enum は文字列のままでは畳めないので mapValues の後に置く", () => {
@@ -225,32 +225,32 @@ describe("建物レイヤーの元データ除去", () => {
     database: "plateau2",
     name: "tran_risk",
   };
-  const buffered = (table: TableRef): Layer => ({
+  const withFalloff = (table: TableRef): Layer => ({
     ...createLayer(table),
-    buffer: { x: 5, y: 5, f: 3 },
+    falloff: { x: 5, y: 5, f: 3 },
   });
 
   it("bldg_ で始まるテーブルは difference で元セルを引く", () => {
-    const query = buildLayerQuery(buffered(bldgTable), 19);
+    const query = buildLayerQuery(withFalloff(bldgTable), 19);
     expect(query.type).toBe("difference");
     expect(query.left.type).toBe("falloffF");
     expect(query.right.type).toBe("zoomOut");
   });
 
   it("引く相手は zoomOut 後のセルで、解像度を揃える", () => {
-    const query = buildLayerQuery(buffered(bldgTable), 19);
+    const query = buildLayerQuery(withFalloff(bldgTable), 19);
     expect(query.right.z).toBe(19);
   });
 
   it("建物以外は引かない", () => {
-    expect(buildLayerQuery(buffered(tranTable), 19).type).toBe("falloffF");
-    expect(buildLayerQuery(buffered(intTable), 19).type).toBe("falloffF");
+    expect(buildLayerQuery(withFalloff(tranTable), 19).type).toBe("falloffF");
+    expect(buildLayerQuery(withFalloff(intTable), 19).type).toBe("falloffF");
   });
 
   it("バッファが無い建物は左右が同じになり、何も残らない", () => {
     const noBufferBldg: Layer = {
       ...createLayer(bldgTable),
-      buffer: { x: 0, y: 0, f: 0 },
+      falloff: { x: 0, y: 0, f: 0 },
     };
     const query = buildLayerQuery(noBufferBldg, 19);
     expect(query.type).toBe("difference");

@@ -9,8 +9,7 @@ type IconButtonProps = {
 };
 
 /**
- * パネルのアイコンボタンコンポーネント
- * ボックスの右側に配置する、アイコンのみの小さなボタン。設定用。
+ * 削除やキャッシュクリアなどのアイコンボタンのコンポーネント
  */
 export default function IconButton({
   children,

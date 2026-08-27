@@ -7,7 +7,7 @@ import {
   COLOR_SCALE_MAX,
   COLOR_SCALE_MIN,
   isEnumLayer,
-  isNumericLayer,
+  isIntLayer,
   isPresenceLayer,
   type Layer,
 } from "../../stores/layerStore";
@@ -21,10 +21,10 @@ export function mergeDefaultFor(
   return valueType === "Presence" ? null : 0;
 }
 
-const BUFFER_POLICY: MergePolicyKind = "max";
+const FALLOFF_POLICY: MergePolicyKind = "max";
 
 /** falloff の基準ズーム。*/
-export const BUFFER_Z = 23;
+export const FALLOFF_Z = 23;
 
 /** extrude で高さを揃えるか */
 export const RISK_HEIGHT_ENABLED: boolean = true;
@@ -53,9 +53,9 @@ function wrapEnumMapping(input: QueryNode, layer: Layer): QueryNode {
 }
 
 /** falloff は Presence に適用できない */
-function wrapBuffer(input: QueryNode, layer: Layer, z: number): QueryNode {
+function wrapFalloff(input: QueryNode, layer: Layer, z: number): QueryNode {
   if (isPresenceLayer(layer)) return input;
-  const { x, y, f } = layer.buffer;
+  const { x, y, f } = layer.falloff;
   let node = input;
   if (x > 0) {
     node = {
@@ -63,7 +63,7 @@ function wrapBuffer(input: QueryNode, layer: Layer, z: number): QueryNode {
       input: node,
       z,
       radius: x,
-      policy: BUFFER_POLICY,
+      policy: FALLOFF_POLICY,
     };
   }
   if (y > 0) {
@@ -72,7 +72,7 @@ function wrapBuffer(input: QueryNode, layer: Layer, z: number): QueryNode {
       input: node,
       z,
       radius: y,
-      policy: BUFFER_POLICY,
+      policy: FALLOFF_POLICY,
     };
   }
   if (f > 0) {
@@ -81,7 +81,7 @@ function wrapBuffer(input: QueryNode, layer: Layer, z: number): QueryNode {
       input: node,
       z,
       radius: f,
-      policy: BUFFER_POLICY,
+      policy: FALLOFF_POLICY,
     };
   }
   return node;
@@ -95,10 +95,10 @@ function mathValues(
   return { type: "mathValues", input, operator, operand };
 }
 
-function wrapNumericScale(input: QueryNode, layer: Layer): QueryNode {
-  if (!isNumericLayer(layer)) return input;
+function wrapIntScale(input: QueryNode, layer: Layer): QueryNode {
+  if (!isIntLayer(layer)) return input;
 
-  const { min, max } = layer.numericScale;
+  const { min, max } = layer.intScale;
   if (min === COLOR_SCALE_MIN && max === COLOR_SCALE_MAX) return input;
 
   const gain = (max - min) / (COLOR_SCALE_MAX - COLOR_SCALE_MIN);
@@ -114,8 +114,8 @@ function isBuildingLayer(layer: Layer): boolean {
   return layer.table.name.startsWith(BUILDING_TABLE_PREFIX);
 }
 
-function subtractSource(buffered: QueryNode, source: QueryNode): QueryNode {
-  return { type: "difference", left: buffered, right: source };
+function subtractSource(withFalloff: QueryNode, source: QueryNode): QueryNode {
+  return { type: "difference", left: withFalloff, right: source };
 }
 
 export function buildLayerQuery(layer: Layer, outputZoom?: number): QueryNode {
@@ -127,11 +127,11 @@ export function buildLayerQuery(layer: Layer, outputZoom?: number): QueryNode {
   const mapped = isEnumLayer(layer) ? wrapEnumMapping(source, layer) : source;
   const zoomed =
     outputZoom === undefined ? mapped : wrapZoomOut(mapped, outputZoom);
-  const buffered = wrapBuffer(zoomed, layer, BUFFER_Z);
+  const withFalloff = wrapFalloff(zoomed, layer, FALLOFF_Z);
   const shell = isBuildingLayer(layer)
-    ? subtractSource(buffered, zoomed)
-    : buffered;
-  return wrapNumericScale(shell, layer);
+    ? subtractSource(withFalloff, zoomed)
+    : withFalloff;
+  return wrapIntScale(shell, layer);
 }
 
 export function buildMergedQuery(

@@ -8,10 +8,12 @@ import { useMapStore } from "../../stores/mapStore";
 import DrawModeButton from "./DrawModeButton";
 import styles from "./DrawModeToolbar.module.scss";
 
+//折りたたみ判定
 type DrawModeToolbarProps = {
   collapsible?: boolean;
 };
 
+//右下に置かれるボタン群のコンポーネント
 export default function DrawModeToolbar({
   collapsible = false,
 }: DrawModeToolbarProps) {
