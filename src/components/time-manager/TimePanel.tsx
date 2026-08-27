@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useTimeStore } from "../../stores/timeStore";
+import { formatTimestamp } from "./formatTimestamp";
 import {
   createPlaybackClock,
   resetPlaybackClock,
@@ -42,14 +43,7 @@ export default function TimePanel() {
     return () => cancelAnimationFrame(animationFrameId);
   }, [isPlaying, playbackSpeed, setCurrentTime]);
 
-  const formattedTime = new Date(currentTime * 1000).toLocaleString("ja-JP", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+  const formattedTime = formatTimestamp(currentTime);
 
   return (
     <div className={styles.footerContainer}>
