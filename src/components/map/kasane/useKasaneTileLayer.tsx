@@ -1,19 +1,14 @@
 import { TileLayer, _Tileset2D as Tileset2D } from "@deck.gl/geo-layers";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { useLayerStore } from "../../stores/layerStore";
-import { useMapStore } from "../../stores/mapStore";
-import { useTimeStore } from "../../stores/timeStore";
-import type { TileBinary } from "../../workers/kasaneWorkerProtocol";
-import { createVoxelLayer, timeFilterRange } from "./kasaneSublayers";
-import {
-  createMergedQueries,
-  fetchTileDataForLayer,
-  type MergedQuery,
-  probeTimeRange,
-  type TimeWindow,
-  windowAt,
-  windowOfIndex,
-} from "./kasaneTileData";
+import { useLayerStore } from "../../../stores/layerStore";
+import { useMapStore } from "../../../stores/mapStore";
+import { useTimeStore } from "../../../stores/timeStore";
+import type { TileBinary } from "../../../workers/kasaneWorkerProtocol";
+import { createMergedQueries, type MergedQuery } from "./mergedQuery";
+import { probeTimeRange } from "./probeTimeRange";
+import { createVoxelLayer, timeFilterRange } from "./sublayers";
+import { fetchTileDataForLayer } from "./tileData";
+import { type TimeWindow, windowAt, windowOfIndex } from "./timeWindow";
 
 class CenterFirstTileset extends Tileset2D {
   getTileIndices(opts: Parameters<Tileset2D["getTileIndices"]>[0]) {

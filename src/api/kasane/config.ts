@@ -23,3 +23,9 @@ export const kasaneConfig = {
 export function isKasaneConfigured(): boolean {
   return Boolean(apiUrl && kasaneConfig.username && kasaneConfig.password);
 }
+
+/** クエリの投げ先。タイル取得と時間範囲プローブの両方が使う */
+export const KASANE_QUERY_URL = new URL(
+  `${apiUrl}/query?format=rangeId`,
+  self.location.href,
+).toString();

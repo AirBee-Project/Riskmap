@@ -1,12 +1,12 @@
 import { DataFilterExtension } from "@deck.gl/extensions";
 import { SolidPolygonLayer } from "@deck.gl/layers";
-import { getKasaneWorkerPool } from "../../workers/kasaneWorkerPool";
+import { getKasaneWorkerPool } from "../../../workers/kasaneWorkerPool";
 import {
   TIME_LIMIT,
   type TileBinary,
   tileTransferables,
   voxelInfoAt,
-} from "../../workers/kasaneWorkerProtocol";
+} from "../../../workers/kasaneWorkerProtocol";
 
 export const KASANE_COLOR = { r: 220, g: 120, b: 20, a: 160 };
 
