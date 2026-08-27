@@ -6,6 +6,7 @@ import {
   type Segment,
   traced,
 } from "../tracing/tileTrace";
+import { releaseBuffers } from "./bufferPool";
 import {
   type KasaneWorkerInput,
   type KasaneWorkerOutput,
@@ -13,11 +14,7 @@ import {
   type TileJobRequest,
   tileTransferables,
 } from "./kasaneWorkerProtocol";
-import {
-  buildTileBinary,
-  type RawResponse,
-  releaseBuffers,
-} from "./tileBinary";
+import { buildTileBinary, type RawResponse } from "./tileBinary";
 
 /**
  * タイル1枚の fetch → JSON.parse → ジオメトリ計算 を Worker 内で完結させ、

@@ -90,7 +90,6 @@ interface LayerState {
   tablesLoading: boolean;
   loading: boolean;
   error: string | null;
-  /** 「変更を保存」で加算。編集途中の値でクエリを飛ばさないための区切り */
   queryRevision: number;
   cacheRevision: number;
 

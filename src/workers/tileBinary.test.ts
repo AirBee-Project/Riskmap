@@ -1,12 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { createHeatmapColorScale } from "../utils/color/heatmap";
+import { clearBufferPool, releaseBuffers } from "./bufferPool";
 import { voxelToGeometry } from "./fixtures/voxelToGeometry";
 import { tileTransferables } from "./kasaneWorkerProtocol";
-import {
-  buildTileBinary,
-  type RawResponse,
-  releaseBuffers,
-} from "./tileBinary";
+import { buildTileBinary, type RawResponse } from "./tileBinary";
 
 /** voxelToGeometry は Senri と共通の時空間ID定義 */
 
@@ -52,6 +49,9 @@ function expectedFor(
     color,
   );
 }
+
+// プールはモジュール状態なので、テストを実行順に依存させないよう毎回空にする
+beforeEach(clearBufferPool);
 
 describe("buildTileBinary", () => {
   it("rangeId 1件につき箱1個で、頂点も高さも voxelToGeometry と一致する", () => {

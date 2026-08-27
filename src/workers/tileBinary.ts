@@ -1,5 +1,6 @@
 import type { RGBAColor } from "../types/color";
 import { createHeatmapColorScale } from "../utils/color/heatmap";
+import { getBuffer } from "./bufferPool";
 import {
   EMPTY_TILE,
   TIME_LIMIT,
@@ -45,54 +46,6 @@ function buildDictionaryColors(
     const num = typeof val === "number" ? val : Number(val);
     return Number.isNaN(num) ? undefined : scale(num);
   });
-}
-
-const MAX_POOL_BYTES = 50 * 1024 * 1024; // 50MB per worker
-const bufferPool = new Map<number, ArrayBuffer[]>();
-let currentPoolBytes = 0;
-
-function nextPowerOf2(n: number): number {
-  let p = 8;
-  while (p < n) p *= 2;
-  return p;
-}
-
-export function releaseBuffers(buffers: ArrayBuffer[]) {
-  for (const buf of buffers) {
-    if (currentPoolBytes + buf.byteLength > MAX_POOL_BYTES) {
-      // 上限を超える分はプールせず破棄（GCに任せる）
-      continue;
-    }
-
-    currentPoolBytes += buf.byteLength;
-    const bucketSize = nextPowerOf2(buf.byteLength);
-    let bucket = bufferPool.get(bucketSize);
-    if (!bucket) {
-      bucket = [];
-      bufferPool.set(bucketSize, bucket);
-    }
-    bucket.push(buf);
-  }
-}
-
-function getBuffer(minByteLength: number): ArrayBuffer {
-  const bucketSize = nextPowerOf2(minByteLength);
-  const bucket = bufferPool.get(bucketSize);
-
-  if (bucket && bucket.length > 0) {
-    const buf = bucket.pop();
-    if (buf) {
-      currentPoolBytes -= buf.byteLength;
-      return buf;
-    }
-  }
-
-  return new ArrayBuffer(bucketSize);
-}
-
-export function clearBufferPool() {
-  bufferPool.clear();
-  currentPoolBytes = 0;
 }
 
 // -----------------------------------------------------------------------------
