@@ -1,3 +1,4 @@
+import { type QueryBuilder, query } from "@airbee-project/kasane-client";
 import type {
   MergePolicyKind,
   QueryNode,
@@ -168,4 +169,81 @@ export function mergedValueType(layers: Layer[]): TableDataType | undefined {
   if (layers.length === 0) return undefined;
   const types = new Set(layers.map(effectiveValueType));
   return types.size === 1 ? [...types][0] : undefined;
+}
+
+export function astToQueryBuilder(node: QueryNode): QueryBuilder {
+  switch (node.type) {
+    case "source":
+      return query.source(node.database, node.table);
+    case "zoomOut":
+      return astToQueryBuilder(node.input).zoomOut(node.z, node.policy);
+    case "mapValues":
+      return astToQueryBuilder(node.input).mapValues({
+        outputType: node.output_type,
+        mapping: node.mapping,
+        defaultValue: node.default,
+      });
+    case "falloffX":
+      return astToQueryBuilder(node.input).falloffX(node.z, node.radius, {
+        policy: node.policy,
+      });
+    case "falloffY":
+      return astToQueryBuilder(node.input).falloffY(node.z, node.radius, {
+        policy: node.policy,
+      });
+    case "falloffF":
+      return astToQueryBuilder(node.input).falloffF(node.z, node.radius, {
+        policy: node.policy,
+      });
+    case "difference":
+      return astToQueryBuilder(node.left).difference(
+        astToQueryBuilder(node.right),
+      );
+    case "intersection":
+      return astToQueryBuilder(node.left).intersection(
+        astToQueryBuilder(node.right),
+      );
+    case "mathValues": {
+      const parent = astToQueryBuilder(node.input);
+      if (node.operator === "add") return parent.add(node.operand);
+      if (node.operator === "subtract") return parent.subtract(node.operand);
+      if (node.operator === "multiply") return parent.multiply(node.operand);
+      if (node.operator === "divide") return parent.divide(node.operand);
+      return parent;
+    }
+    case "merge":
+      return astToQueryBuilder(node.left).merge(astToQueryBuilder(node.right), {
+        defaultValue: node.default ?? undefined,
+        policy: node.policy,
+      });
+    case "extrudeX":
+      return astToQueryBuilder(node.input).extrudeX(
+        node.z,
+        node.start,
+        node.end,
+        node.policy,
+      );
+    case "extrudeY":
+      return astToQueryBuilder(node.input).extrudeY(
+        node.z,
+        node.start,
+        node.end,
+        node.policy,
+      );
+    case "extrudeF":
+      return astToQueryBuilder(node.input).extrudeF(
+        node.z,
+        node.start,
+        node.end,
+        node.policy,
+      );
+    case "shiftX":
+      return astToQueryBuilder(node.input).shiftX(node.z, node.index);
+    case "shiftY":
+      return astToQueryBuilder(node.input).shiftY(node.z, node.index);
+    case "shiftF":
+      return astToQueryBuilder(node.input).shiftF(node.z, node.index);
+    default:
+      throw new Error(`Unsupported query node type: ${node.type}`);
+  }
 }

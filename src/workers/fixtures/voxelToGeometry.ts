@@ -1,5 +1,6 @@
 // workerでの変換テスト用に、voxelの座標を展開する関数を定義
 
+import { RangeId } from "@airbee-project/kasane-client";
 import type { RGBAColor } from "../../types/color";
 import type { VoxelGeometry } from "../../types/voxelGeometry";
 
@@ -23,21 +24,19 @@ export interface SpatialVoxel {
  * タグ用のID作成
  */
 export function voxelToIdString(voxel: SpatialVoxel): string {
-  const axisRangeToString = (min: number, max: number): string => {
-    return min === max ? String(min) : `${min}:${max}`;
-  };
-
-  const fStr = axisRangeToString(voxel.fMin, voxel.fMax);
-  const xStr = axisRangeToString(voxel.xMin, voxel.xMax);
-  const yStr = axisRangeToString(voxel.yMin, voxel.yMax);
-  const spatialStr = `${voxel.z}/${fStr}/${xStr}/${yStr}`;
-
-  if (!voxel.temporalId) {
-    return spatialStr;
+  let range = RangeId.createUnchecked(
+    voxel.z,
+    [voxel.fMin, voxel.fMax],
+    [voxel.xMin, voxel.xMax],
+    [voxel.yMin, voxel.yMax],
+  );
+  if (voxel.temporalId) {
+    range = range.withTime(voxel.temporalId.i, [
+      voxel.temporalId.tMin,
+      voxel.temporalId.tMax,
+    ]);
   }
-
-  const tStr = axisRangeToString(voxel.temporalId.tMin, voxel.temporalId.tMax);
-  return `${spatialStr}_${voxel.temporalId.i}/${tStr}`;
+  return range.toString();
 }
 
 /**

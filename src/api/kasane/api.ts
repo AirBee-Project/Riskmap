@@ -1,24 +1,86 @@
-import { kasaneFetch } from "./client";
-import {
-  type DatabaseInfo,
-  DatabaseListSchema,
-  type TableInfo,
-  TableListSchema,
-  type TableRef,
-} from "./types";
+import type { TableSummary } from "@airbee-project/kasane-client";
+import { getKasaneClient } from "./client";
+import type { DatabaseInfo, TableDataType, TableInfo, TableRef } from "./types";
 
-export function listDatabases(signal?: AbortSignal): Promise<DatabaseInfo[]> {
-  return kasaneFetch("/databases", { schema: DatabaseListSchema, signal });
+/**
+ * protobuf の TableDataType enum 値を RiskMap の TableDataType 文字列に変換する。
+ * 1: TEXT, 2: INT, 3: BOOLEAN, 4: ENUM, 5: PRESENCE
+ */
+function protoDataTypeToRiskMap(type: number): TableDataType {
+  switch (type) {
+    case 2:
+      return "Int";
+    case 3:
+      return "Boolean";
+    case 4:
+      return "Enum";
+    case 5:
+      return "Presence";
+    default:
+      return "Text";
+  }
 }
 
-export function listTables(
+function extractConstraints(
+  constraints: TableSummary["constraints"],
+): TableInfo["constraints"] {
+  if (!constraints?.kind) return null;
+
+  if (constraints.kind.case === "text") {
+    const textVal = constraints.kind.value;
+    return {
+      type: "Text",
+      min_length:
+        textVal.minLength !== undefined ? Number(textVal.minLength) : null,
+      max_length:
+        textVal.maxLength !== undefined ? Number(textVal.maxLength) : null,
+    };
+  }
+
+  if (constraints.kind.case === "int") {
+    const intVal = constraints.kind.value;
+    return {
+      type: "Int",
+      min: intVal.min !== undefined ? Number(intVal.min) : null,
+      max: intVal.max !== undefined ? Number(intVal.max) : null,
+    };
+  }
+
+  if (constraints.kind.case === "enumConstraint") {
+    return {
+      type: "Enum",
+      choices: constraints.kind.value.choices,
+    };
+  }
+
+  return null;
+}
+
+export async function listDatabases(
+  _signal?: AbortSignal,
+): Promise<DatabaseInfo[]> {
+  const client = await getKasaneClient();
+  const dbs = await client.listDatabases();
+  return dbs.map((db) => ({
+    name: db.name,
+    description: db.description || null,
+  }));
+}
+
+export async function listTables(
   dbName: string,
-  signal?: AbortSignal,
+  _signal?: AbortSignal,
 ): Promise<TableInfo[]> {
-  return kasaneFetch(`/databases/${encodeURIComponent(dbName)}/tables`, {
-    schema: TableListSchema,
-    signal,
-  });
+  const client = await getKasaneClient();
+  const summaries = await client.database(dbName).listTables();
+  return summaries.map((t) => ({
+    name: t.name,
+    data_type: protoDataTypeToRiskMap(t.dataType),
+    max_zoom_level: t.maxZoomLevel,
+    description: t.description || null,
+    is_temporal: t.isTemporal,
+    constraints: extractConstraints(t.constraints),
+  }));
 }
 
 export async function listAllTables(signal?: AbortSignal): Promise<TableRef[]> {

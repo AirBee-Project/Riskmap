@@ -2,7 +2,7 @@
 // 時間の区切りは timeWindow、実際のデコードは Worker プールが担当する。
 
 import { clearToken, ensureToken } from "../../../api/kasane/auth";
-import { KASANE_QUERY_URL } from "../../../api/kasane/config";
+import { kasaneConfig } from "../../../api/kasane/config";
 import type {
   ExecuteQueryRequest,
   RangeId,
@@ -75,7 +75,10 @@ function buildJobRequest(
   token: string,
   traceparent: string,
   timeRange: TimeRange | null,
-): TileJobRequest {
+): TileJobRequest | null {
+  const query = buildMergedQuery(merged.layers, outputZoom);
+  if (!query) return null;
+
   const spatialId: RangeId =
     merged.isTemporal && timeRange
       ? { ...rangeId, i: 1, t: [timeRange.start, timeRange.end] }
@@ -83,12 +86,12 @@ function buildJobRequest(
 
   const body: ExecuteQueryRequest = {
     spatial_ids: [spatialId],
-    query: buildMergedQuery(merged.layers, outputZoom),
+    query,
     value_type: merged.valueType ?? null,
   };
 
   return {
-    url: KASANE_QUERY_URL,
+    url: kasaneConfig.baseUrl,
     token,
     body,
     heatmapDomain: heatmapDomainFor(merged.valueType),
@@ -114,17 +117,17 @@ async function requestTile(
 
   async function attempt(): Promise<TileBinary> {
     const token = await traced(segments, "auth", () => ensureToken());
-    const result = await pool.run(
-      buildJobRequest(
-        merged,
-        rangeId,
-        outputZoom,
-        token,
-        traceparent,
-        timeRange,
-      ),
-      signal,
+    const jobReq = buildJobRequest(
+      merged,
+      rangeId,
+      outputZoom,
+      token,
+      traceparent,
+      timeRange,
     );
+    if (!jobReq) return EMPTY_TILE;
+
+    const result = await pool.run(jobReq, signal);
     segments.push(...result.segments);
     return result.tile;
   }

@@ -1,10 +1,10 @@
-import type { Icon, IconProps } from "@tabler/icons-react";
+import type { IconProps } from "@tabler/icons-react";
 import styles from "./DrawModeButton.module.scss";
 
 //右下に置かれるボタンひとつあたりのコンポーネント
 
 type DrawModeButtonProps = {
-  icon: React.ForwardRefExoticComponent<IconProps & React.RefAttributes<Icon>>;
+  icon: React.ComponentType<IconProps>;
   isActive: boolean;
   onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
 };
