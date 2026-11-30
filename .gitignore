@@ -26,6 +26,3 @@ agent/
 *.tsbuildinfo
 
 
-# トレースのデータ保存
-.trace/
-

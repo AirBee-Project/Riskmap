@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { TableRef } from "../api/kasane/types";
+import type { SidTable } from "../api/sid/catalog";
 
 export type ColorScaleFunction = "linear";
 
@@ -7,10 +7,6 @@ export type IntColorScale = {
   fn: ColorScaleFunction;
   min: number;
   max: number;
-};
-
-export type EnumColorScale = {
-  values: Record<string, number>;
 };
 
 export type FalloffConfig = {
@@ -21,70 +17,31 @@ export type FalloffConfig = {
 
 export type Layer = {
   id: string;
-  table: TableRef;
+  table: SidTable;
   falloff: FalloffConfig;
   intScale: IntColorScale;
-  enumScale: EnumColorScale;
 };
 
 export const DEFAULT_FALLOFF: FalloffConfig = { x: 5, y: 5, f: 0 };
 
-/** 時間テーブルは falloff の対象セルが時刻ぶん増えるため、既定では膨らませない */
-export const NO_FALLOFF: FalloffConfig = { x: 0, y: 0, f: 0 };
-
 export const COLOR_SCALE_MIN = 0;
 export const COLOR_SCALE_MAX = 100;
 
-export function createInitialEnumValues(
-  choices: string[],
-): Record<string, number> {
-  const values: Record<string, number> = {};
-  if (choices.length === 0) return values;
-  if (choices.length === 1) {
-    values[choices[0]] = COLOR_SCALE_MAX;
-    return values;
-  }
-  const step = (COLOR_SCALE_MAX - COLOR_SCALE_MIN) / (choices.length - 1);
-  choices.forEach((choice, i) => {
-    values[choice] = Math.round(COLOR_SCALE_MIN + step * i);
-  });
-  return values;
-}
-
-export function createLayer(table: TableRef): Layer {
-  const choices =
-    table.constraints?.type === "Enum" ? table.constraints.choices : [];
+export function createLayer(table: SidTable): Layer {
   return {
     id: crypto.randomUUID(),
     table,
-    falloff: { ...(table.is_temporal ? NO_FALLOFF : DEFAULT_FALLOFF) },
+    falloff: { ...DEFAULT_FALLOFF },
     intScale: {
       fn: "linear",
       min: COLOR_SCALE_MIN,
       max: COLOR_SCALE_MAX,
     },
-    enumScale: { values: createInitialEnumValues(choices) },
   };
 }
 
-export function isIntLayer(layer: Layer): boolean {
-  return layer.table.data_type === "Int";
-}
-
-export function isEnumLayer(layer: Layer): boolean {
-  return layer.table.data_type === "Enum";
-}
-
-export function isPresenceLayer(layer: Layer): boolean {
-  return layer.table.data_type === "Presence";
-}
-
-export function isTemporalLayer(layer: Layer): boolean {
-  return layer.table.is_temporal === true;
-}
-
 interface LayerState {
-  availableTables: TableRef[];
+  availableTables: SidTable[];
   layers: Layer[];
   isSelectorOpen: boolean;
   tablesLoading: boolean;
@@ -93,11 +50,11 @@ interface LayerState {
   queryRevision: number;
   cacheRevision: number;
 
-  setAvailableTables: (tables: TableRef[]) => void;
+  setAvailableTables: (tables: SidTable[]) => void;
   setTablesLoading: (loading: boolean) => void;
   openSelector: () => void;
   closeSelector: () => void;
-  addLayer: (table: TableRef) => void;
+  addLayer: (table: SidTable) => void;
   removeLayer: (id: string) => void;
   updateLayer: (
     id: string,

@@ -2,12 +2,9 @@ import { useState } from "react";
 import {
   COLOR_SCALE_MAX,
   COLOR_SCALE_MIN,
-  isEnumLayer,
-  isIntLayer,
   type Layer,
   useLayerStore,
 } from "../../../stores/layerStore";
-import EnumScaleEditor from "./EnumScaleEditor";
 import FalloffEditor from "./FalloffEditor";
 import IntScaleEditor from "./IntScaleEditor";
 import styles from "./LayerItem.module.scss";
@@ -35,13 +32,8 @@ export default function LayerItem({ layer }: LayerItemProps) {
   });
   const [min, setMin] = useState(String(layer.intScale.min));
   const [max, setMax] = useState(String(layer.intScale.max));
-  const [enumValues, setEnumValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(
-      Object.entries(layer.enumScale.values).map(([k, v]) => [k, String(v)]),
-    ),
-  );
 
-  const title = layer.table.description || layer.table.name;
+  const title = layer.table.name;
 
   //変更が入ったかどうかの判定
   const isDirty =
@@ -49,10 +41,7 @@ export default function LayerItem({ layer }: LayerItemProps) {
     toNumber(falloff.y, 0) !== layer.falloff.y ||
     toNumber(falloff.f, 0) !== layer.falloff.f ||
     toNumber(min, COLOR_SCALE_MIN) !== layer.intScale.min ||
-    toNumber(max, COLOR_SCALE_MAX) !== layer.intScale.max ||
-    Object.entries(enumValues).some(
-      ([key, value]) => toNumber(value, 0) !== layer.enumScale.values[key],
-    );
+    toNumber(max, COLOR_SCALE_MAX) !== layer.intScale.max;
 
   // レイヤーの設定をストアに反映する
   const handleSave = () => {
@@ -67,11 +56,6 @@ export default function LayerItem({ layer }: LayerItemProps) {
         min: toNumber(min, COLOR_SCALE_MIN),
         max: toNumber(max, COLOR_SCALE_MAX),
       },
-      enumScale: {
-        values: Object.fromEntries(
-          Object.entries(enumValues).map(([k, v]) => [k, toNumber(v, 0)]),
-        ),
-      },
     });
     commitQuery();
   };
@@ -83,7 +67,7 @@ export default function LayerItem({ layer }: LayerItemProps) {
     <div className={styles.item}>
       <LayerItemHeader
         title={title}
-        tooltip={`${layer.table.database} / ${layer.table.name}`}
+        tooltip={layer.table.url}
         isExpanded={isExpanded}
         onToggleExpand={() => setIsExpanded((v) => !v)}
         onClearCache={handleClearCache}
@@ -97,24 +81,12 @@ export default function LayerItem({ layer }: LayerItemProps) {
 
           <div className={styles.sectionLabel}>カラースケール</div>
 
-          {isIntLayer(layer) && (
-            <IntScaleEditor
-              min={min}
-              max={max}
-              onMinChange={setMin}
-              onMaxChange={setMax}
-            />
-          )}
-
-          {isEnumLayer(layer) && (
-            <EnumScaleEditor values={enumValues} onChange={setEnumValues} />
-          )}
-
-          {!isIntLayer(layer) && !isEnumLayer(layer) && (
-            <div className={styles.note}>
-              {layer.table.data_type} 型にカラースケールはありません。
-            </div>
-          )}
+          <IntScaleEditor
+            min={min}
+            max={max}
+            onMinChange={setMin}
+            onMaxChange={setMax}
+          />
 
           <button
             type="button"

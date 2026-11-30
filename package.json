@@ -5,7 +5,6 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:trace": "vite --mode trace",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "format": "biome format --write .",
@@ -13,10 +12,10 @@
     "lint": "biome lint .",
     "typecheck": "tsc --noEmit",
     "ci": "biome ci . && bun run typecheck && bun run test",
-    "test": "vitest run",
-    "trace:analyze": "node scripts/analyzeTrace.mjs"
+    "test": "vitest run"
   },
   "dependencies": {
+    "@airbee-project/spatial-id": "https://github.com/AirBee-Project/spatial-id-ts/releases/download/v0.10.2/airbee-project-spatial-id-0.10.2.tgz",
     "@deck.gl/core": "^9.1.11",
     "@deck.gl/extensions": "^9.1.11",
     "@deck.gl/geo-layers": "^9.1.11",
@@ -25,7 +24,6 @@
     "@math.gl/core": "^4.1.0",
     "@tabler/icons-react": "^3.31.0",
     "deck.gl": "^9.1.11",
-    "egm96-universal": "^1.1.1",
     "immer": "^11.1.4",
     "maplibre-gl": "^5.18.0",
     "react": "^18.3.1",

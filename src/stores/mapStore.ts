@@ -8,12 +8,10 @@ interface MapStore {
   toggleAutoRotation: () => void;
   pickable: boolean;
   togglePicking: () => void;
-  geoidHeight: number;
-  setGeoidHeight: (geoidHeight: number) => void;
 }
 
 export const useMapStore = create<MapStore>((set) => ({
-  // plateau データが入っている室蘭付近
+  // 室蘭付近
   viewState: {
     longitude: 141.00368,
     latitude: 42.35186,
@@ -28,8 +26,4 @@ export const useMapStore = create<MapStore>((set) => ({
 
   pickable: false,
   togglePicking: () => set((state) => ({ pickable: !state.pickable })),
-
-  // egm96の計算が完了するまでの初期値（日本付近の平均的なジオイド高を設定し、描画時のカクつきを防止）
-  geoidHeight: 31.0,
-  setGeoidHeight: (geoidHeight) => set({ geoidHeight }),
 }));

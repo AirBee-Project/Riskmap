@@ -1,51 +1,18 @@
+import type { RangeId } from "@airbee-project/spatial-id/spatial-id";
 import type { RGBAColor } from "../types/color";
 import { createHeatmapColorScale } from "../utils/color/heatmap";
 import { getBuffer } from "./bufferPool";
-import {
-  EMPTY_TILE,
-  TIME_LIMIT,
-  type TileBinary,
-  type TileJobRequest,
-} from "./kasaneWorkerProtocol";
+import { EMPTY_TILE, type TileBinary } from "./sidWorkerProtocol";
 
 /** 1ボクセル＝閉じたリング（最後の頂点は最初と同じ） */
 const VERTS_PER_VOXEL = 5;
 
-export type RawSpatialId = {
-  z: number;
-  f?: number | [number, number];
-  x: number | [number, number];
-  y: number | [number, number];
-  i?: number;
-  t?: number | [number, number];
-};
-
-export type RawResponse = {
-  dictionary?: unknown[];
-  data?: { valueRef: number; spatialIds: RawSpatialId[] }[];
-};
-
-function rangeMin(val: number | [number, number] | undefined): number {
-  if (val === undefined) return 0;
-  return typeof val === "number" ? val : val[0];
-}
-
-function rangeMax(val: number | [number, number] | undefined): number {
-  if (val === undefined) return 0;
-  if (typeof val === "number") return val;
-  return val.length > 1 ? val[1] : val[0];
-}
-
 function buildDictionaryColors(
-  dictionary: unknown[],
-  heatmapDomain: [number, number] | null,
-): (RGBAColor | undefined)[] {
-  if (!heatmapDomain) return dictionary.map(() => undefined);
+  dictionary: number[],
+  heatmapDomain: [number, number],
+): RGBAColor[] {
   const scale = createHeatmapColorScale(heatmapDomain);
-  return dictionary.map((val) => {
-    const num = typeof val === "number" ? val : Number(val);
-    return Number.isNaN(num) ? undefined : scale(num);
-  });
+  return dictionary.map(scale);
 }
 
 // -----------------------------------------------------------------------------
@@ -66,10 +33,9 @@ type CellBuffers = {
   yMin: Uint32Array;
   yMax: Uint32Array;
   valueRefs: Uint32Array;
-  timeSpans: Float32Array | null;
 };
 
-function allocateCellBuffers(count: number, temporal: boolean): CellBuffers {
+function allocateCellBuffers(count: number): CellBuffers {
   const vertexCount = count * VERTS_PER_VOXEL;
   const positions = new Float64Array(
     getBuffer(vertexCount * 3 * 8),
@@ -96,9 +62,6 @@ function allocateCellBuffers(count: number, temporal: boolean): CellBuffers {
   const yMin = new Uint32Array(getBuffer(count * 4), 0, count);
   const yMax = new Uint32Array(getBuffer(count * 4), 0, count);
   const valueRefs = new Uint32Array(getBuffer(count * 4), 0, count);
-  const timeSpans = temporal
-    ? new Float32Array(getBuffer(vertexCount * 2 * 4), 0, vertexCount * 2)
-    : null;
 
   return {
     positions,
@@ -114,7 +77,6 @@ function allocateCellBuffers(count: number, temporal: boolean): CellBuffers {
     yMin,
     yMax,
     valueRefs,
-    timeSpans,
   };
 }
 
@@ -131,8 +93,7 @@ function calculateByteLength(buffers: CellBuffers): number {
     buffers.xMax.byteLength +
     buffers.yMin.byteLength +
     buffers.yMax.byteLength +
-    buffers.valueRefs.byteLength +
-    (buffers.timeSpans?.byteLength ?? 0)
+    buffers.valueRefs.byteLength
   );
 }
 
@@ -148,8 +109,6 @@ function writeCellGeometry(
   yHi: number,
   packedColor: number,
   valueRef: number,
-  tStart: number,
-  tEnd: number,
 ) {
   const n = 2 ** z;
   const lonPerTile = 360 / n;
@@ -186,14 +145,6 @@ function writeCellGeometry(
   buffers.elevations.fill(elevation, v, v + VERTS_PER_VOXEL);
   buffers.colors32.fill(packedColor, v, v + VERTS_PER_VOXEL);
 
-  if (buffers.timeSpans) {
-    for (let k = 0; k < VERTS_PER_VOXEL; k++) {
-      const o = (v + k) * 2;
-      buffers.timeSpans[o] = tStart;
-      buffers.timeSpans[o + 1] = tEnd;
-    }
-  }
-
   buffers.startIndices[i] = v;
   buffers.zs[i] = z;
   buffers.fMin[i] = fLo;
@@ -205,77 +156,49 @@ function writeCellGeometry(
   buffers.valueRefs[i] = valueRef;
 }
 
-// -----------------------------------------------------------------------------
-// JSON パース
-// -----------------------------------------------------------------------------
-
-/**
- * timeOrigin からの相対秒 [開始, 終了]。
- * 時間を持たないセル（静的テーブルを temporal グループに混ぜた場合）は常時表示にする。
- */
-const ALWAYS_VISIBLE: [number, number] = [-TIME_LIMIT, TIME_LIMIT];
-
-function jsonTimeSpan(
-  origin: number | null,
-  sid: RawSpatialId,
-): [number, number] {
-  if (origin === null) return [0, 0];
-  if (sid.t === undefined) return ALWAYS_VISIBLE;
-  const i = sid.i ?? 1;
-  return [rangeMin(sid.t) * i - origin, (rangeMax(sid.t) + 1) * i - origin];
-}
-
 /** 座標の求め方は fixtures/voxelToGeometry と同じ（Senri と共通の定義） */
 export function buildTileBinary(
-  json: RawResponse,
-  req: Pick<TileJobRequest, "heatmapDomain" | "defaultColor" | "timeOrigin">,
+  entries: [RangeId, number][],
+  heatmapDomain: [number, number],
 ): TileBinary {
-  const dictionary = json.dictionary ?? [];
-  const data = json.data ?? [];
-
-  let count = 0;
-  for (const group of data) {
-    count += group.spatialIds.length;
-  }
-
+  const count = entries.length;
   if (count === 0) return EMPTY_TILE;
 
-  const origin = req.timeOrigin;
-  const buffers = allocateCellBuffers(count, origin !== null);
-  const dictionaryColors = buildDictionaryColors(dictionary, req.heatmapDomain);
+  const buffers = allocateCellBuffers(count);
+  const dictionary: number[] = [];
+  const refs = new Map<number, number>();
+  for (const [, value] of entries) {
+    if (!refs.has(value)) {
+      refs.set(value, dictionary.length);
+      dictionary.push(value);
+    }
+  }
+  const dictionaryColors = buildDictionaryColors(dictionary, heatmapDomain);
 
   const colorScratch = new Uint8Array(4);
   const colorScratch32 = new Uint32Array(colorScratch.buffer);
 
-  let i = 0;
-  for (const group of data) {
-    const cellColor = dictionaryColors[group.valueRef] ?? req.defaultColor;
-    colorScratch[0] = cellColor.r;
-    colorScratch[1] = cellColor.g;
-    colorScratch[2] = cellColor.b;
-    colorScratch[3] = cellColor.a;
-    const packedColor = colorScratch32[0];
-
-    for (const sid of group.spatialIds) {
-      const [tStart, tEnd] = jsonTimeSpan(origin, sid);
-      writeCellGeometry(
-        buffers,
-        i,
-        sid.z,
-        rangeMin(sid.f),
-        rangeMax(sid.f),
-        rangeMin(sid.x),
-        rangeMax(sid.x),
-        rangeMin(sid.y),
-        rangeMax(sid.y),
-        packedColor,
-        group.valueRef,
-        tStart,
-        tEnd,
-      );
-      i++;
-    }
-  }
+  entries.forEach(([id, value], i) => {
+    const valueRef = refs.get(value) ?? 0;
+    const color = dictionaryColors[valueRef];
+    colorScratch[0] = color.r;
+    colorScratch[1] = color.g;
+    colorScratch[2] = color.b;
+    colorScratch[3] = color.a;
+    writeCellGeometry(
+      buffers,
+      i,
+      id.z,
+      id.f[0],
+      id.f[1],
+      id.x[0],
+      id.x[1],
+      id.y[0],
+      id.y[1],
+      colorScratch32[0],
+      valueRef,
+    );
+  });
   buffers.startIndices[count] = count * VERTS_PER_VOXEL;
 
   const { colors32, ...restBuffers } = buffers;

@@ -1,8 +1,5 @@
-import type { Segment } from "../tracing/tileTrace";
-import type { RGBAColor } from "../types/color";
-
-/** 時間フィルタの番兵。相対秒なのでこの幅を超える区間は存在しない */
-export const TIME_LIMIT = 1e9;
+import type { NumericValueType } from "../api/sid/catalog";
+import type { FalloffConfig, IntColorScale } from "../stores/layerStore";
 
 /** rangeId 1件 = 押し出しボクセル1個（頂点5個の閉じたリング） */
 export type TileBinary = {
@@ -24,51 +21,43 @@ export type TileBinary = {
   yMin: Uint32Array;
   yMax: Uint32Array;
   valueRefs: Uint32Array;
-  /** count × 5頂点 × 2。timeOrigin からの相対秒 [開始, 終了]。非temporalでは null */
-  timeSpans: Float32Array | null;
   dictionary: unknown[];
   /** deck.gl の maxCacheByteSize が参照する */
   byteLength: number;
 };
 
-export type TileJobRequest = {
-  /** Worker には Vite の base が効かないため解決済みで渡す */
+/** Worker に渡すレイヤー。クラスのインスタンスは構造化クローンできないので素の値だけにする */
+export type QueryLayerSpec = {
   url: string;
-  token: string;
-  body: unknown;
-  /** null なら defaultColor 固定 */
-  heatmapDomain: [number, number] | null;
-  defaultColor: RGBAColor;
-  /** W3C Trace Context。Kasane 側の分散トレースに連結するため fetch にそのまま付与する */
-  traceparent: string;
-  /** 時間の基準秒。null なら時間属性を作らない。float32 の精度を保つため相対化に使う */
-  timeOrigin: number | null;
+  valueType: NumericValueType;
+  falloff: FalloffConfig;
+  intScale: IntColorScale;
 };
 
-export type KasaneWorkerInput =
+export type TileJobRequest = {
+  layers: QueryLayerSpec[];
+  /** 取得するタイル。RangeId.parse で復元できる文字列 */
+  tile: string;
+  outputZoom: number;
+  heatmapDomain: [number, number];
+};
+
+export type SidWorkerInput =
   | { type: "FETCH_TILE"; jobId: number; payload: TileJobRequest }
   | { type: "CANCEL"; jobId: number }
   | { type: "RELEASE_BUFFERS"; buffers: ArrayBuffer[] };
 
-export type KasaneWorkerOutput =
+export type SidWorkerOutput =
   | {
       type: "TILE_RESULT";
       jobId: number;
       payload: TileBinary;
-      /** trigger→paint のトレース内訳。Worker 内で計測できた区間だけが積まれる */
-      segments: Segment[];
     }
-  | {
-      type: "TILE_ERROR";
-      jobId: number;
-      /** HTTP エラーなら status、それ以外は null */
-      status: number | null;
-      message: string;
-    }
+  | { type: "TILE_ERROR"; jobId: number; message: string }
   | { type: "TILE_ABORTED"; jobId: number };
 
 export function tileTransferables(tile: TileBinary): Transferable[] {
-  const buffers: Transferable[] = [
+  return [
     tile.positions.buffer,
     tile.colors.buffer,
     tile.elevations.buffer,
@@ -82,8 +71,6 @@ export function tileTransferables(tile: TileBinary): Transferable[] {
     tile.yMax.buffer,
     tile.valueRefs.buffer,
   ];
-  if (tile.timeSpans) buffers.push(tile.timeSpans.buffer);
-  return buffers;
 }
 
 /** voxelToIdString と同じ表記。範囲は min:max、単一値はそのまま */
@@ -119,7 +106,6 @@ export const EMPTY_TILE: TileBinary = {
   yMin: new Uint32Array(0),
   yMax: new Uint32Array(0),
   valueRefs: new Uint32Array(0),
-  timeSpans: null,
   dictionary: [],
   byteLength: 0,
 };

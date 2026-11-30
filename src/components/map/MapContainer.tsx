@@ -1,16 +1,12 @@
 import type { LayersList, MapViewState } from "@deck.gl/core";
 import DeckGL from "@deck.gl/react";
-import { useMemo } from "react";
 import { Map as MapGL } from "react-map-gl/maplibre";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useMapStore } from "../../stores/mapStore";
-import { flushPendingPaints } from "../../tracing/tileTrace";
 import { useAutoRotation } from "./hooks/useAutoRotation";
-import { useGeoidHeight } from "./hooks/useGeoidHeight";
 import { useVoxelIdClipboard } from "./hooks/useVoxelIdClipboard";
-import { pickedVoxelInfo } from "./kasane/sublayers";
-import { useKasaneTileLayer } from "./kasane/useKasaneTileLayer";
-import { createPlateauLayer } from "./plateauLayer";
+import { pickedVoxelInfo } from "./sid/sublayers";
+import { useSidTileLayer } from "./sid/useSidTileLayer";
 
 //ベースマップ
 const BASE_MAP_STYLE =
@@ -20,18 +16,12 @@ const BASE_MAP_STYLE =
 export default function MapContainer() {
   const viewState = useMapStore((state) => state.viewState);
   const setViewState = useMapStore((state) => state.setViewState);
-  const geoidHeight = useMapStore((state) => state.geoidHeight);
   const pickable = useMapStore((state) => state.pickable);
 
-  useGeoidHeight();
   useAutoRotation();
   const setHoveredVoxelId = useVoxelIdClipboard();
 
-  const kasaneLayers = useKasaneTileLayer();
-  const layers: LayersList = useMemo(
-    () => [createPlateauLayer(geoidHeight), ...kasaneLayers],
-    [kasaneLayers, geoidHeight],
-  );
+  const layers: LayersList = useSidTileLayer();
 
   return (
     <DeckGL
@@ -41,7 +31,6 @@ export default function MapContainer() {
       useDevicePixels={false}
       style={{ width: "100vw", height: "100vh" }}
       layers={layers}
-      onAfterRender={flushPendingPaints}
       onHover={(info) => {
         setHoveredVoxelId(
           pickable ? (pickedVoxelInfo(info)?.voxelId ?? null) : null,

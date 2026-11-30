@@ -1,39 +1,20 @@
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
-import path from "node:path";
-import { text } from "node:stream/consumers";
-import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
-import { defineConfig, loadEnv, type Plugin } from "vite";
+import { defineConfig, loadEnv } from "vite";
 
-const TRACE_DIR = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  ".trace",
-);
-const TRACE_FILE = path.join(TRACE_DIR, "kasane-tiles.ndjson");
+const CROSS_ORIGIN_ISOLATION = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+};
 
-/**
- * `bun run dev:trace`時のみ動作。ブラウザからのトレースPOSTを受け、.trace/ に出力する開発用プラグイン
- */
-function kasaneTraceDumpPlugin(mode: string): Plugin {
+/** 配信元は CORS を許可していないので、同一オリジンの /sid から中継する */
+function sidProxy(target: string) {
+  const { origin, pathname } = new URL(target);
   return {
-    name: "kasane-trace-dump",
-    configureServer(server) {
-      if (mode !== "trace") return;
-
-      mkdirSync(TRACE_DIR, { recursive: true });
-      // devサーバー再起動のたびに前回分をリセットし、今回のセッションのログだけにする
-      writeFileSync(TRACE_FILE, "");
-
-      server.middlewares.use("/__kasane-trace", async (req, res) => {
-        if (req.method !== "POST") return res.writeHead(405).end();
-        try {
-          appendFileSync(TRACE_FILE, `${await text(req)}\n`);
-        } catch (e) {
-          console.error(e);
-        } finally {
-          res.writeHead(204).end();
-        }
-      });
+    "/sid": {
+      target: origin,
+      changeOrigin: true,
+      rewrite: (path: string) =>
+        path.replace(/^\/sid/, pathname.replace(/\/$/, "")),
     },
   };
 }
@@ -41,13 +22,10 @@ function kasaneTraceDumpPlugin(mode: string): Plugin {
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
-  const kasaneTarget = env.VITE_KASANE_API_BASE_URL || "http://localhost:5173";
+  const sidTarget = env.VITE_SID_PROXY_TARGET || "https://s3.airbee.jp/public";
   const gaId = env.VITE_GA_ID;
 
   return {
-    define: {
-      __KASANE_TRACE__: JSON.stringify(mode === "trace"),
-    },
     // 既定の 'iife' だと本番ビルドで Worker ごとに依存関係が丸ごと固められ、
     // devのネイティブESM（ブラウザ側でキャッシュ・共有される）と挙動が変わる。
     worker: {
@@ -55,7 +33,6 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       react(),
-      kasaneTraceDumpPlugin(mode),
       {
         name: "html-transform",
         transformIndexHtml(html) {
@@ -67,14 +44,9 @@ export default defineConfig(({ mode }) => {
         },
       },
     ],
-    server: {
-      proxy: {
-        "/kasane": {
-          target: kasaneTarget,
-          changeOrigin: true,
-          rewrite: (path: string) => path.replace(/^\/kasane/, ""),
-        },
-      },
-    },
+    // Wasm の並列実行（SharedArrayBuffer）にはクロスオリジン分離が要る
+    server: { headers: CROSS_ORIGIN_ISOLATION, proxy: sidProxy(sidTarget) },
+    preview: { headers: CROSS_ORIGIN_ISOLATION, proxy: sidProxy(sidTarget) },
+    optimizeDeps: { exclude: ["@airbee-project/spatial-id"] },
   };
 });
