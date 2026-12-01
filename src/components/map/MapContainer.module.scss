@@ -1,0 +1,15 @@
+// MapLibre の帰属表示が右下の角を使うので、その上に置く
+.zoom {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 2rem;
+  z-index: 30;
+  padding: 0.3rem 0.6rem;
+  background: #ffffff;
+  border-radius: 0.4rem;
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.15);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  color: #374151;
+  pointer-events: none;
+}

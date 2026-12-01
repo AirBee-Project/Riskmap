@@ -1,25 +1,12 @@
 import { useEffect } from "react";
-import { listAllTables } from "../../api/kasane/api";
-import { isKasaneConfigured } from "../../api/kasane/config";
-import type { TableDataType, TableRef } from "../../api/kasane/types";
+import { listSidTables, type SidTable } from "../../api/sid/catalog";
 import { useLayerStore } from "../../stores/layerStore";
 import styles from "./LayerSelectModal.module.scss";
 
 const MIN_ROWS = 9;
 
-const BADGE_CLASS: Partial<Record<TableDataType, string>> = {
-  Int: styles.badgeInt,
-  Enum: styles.badgeEnum,
-};
-
-function TypeBadge({ dataType }: { dataType: TableDataType }) {
-  return (
-    <span
-      className={`${styles.badge} ${BADGE_CLASS[dataType] ?? styles.badgeOther}`}
-    >
-      {dataType.toLowerCase()}
-    </span>
-  );
+function formatSize(bytes: number): string {
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 export default function LayerSelectModal() {
@@ -29,14 +16,14 @@ export default function LayerSelectModal() {
   const closeSelector = useLayerStore((s) => s.closeSelector);
   const setAvailableTables = useLayerStore((s) => s.setAvailableTables);
   const setTablesLoading = useLayerStore((s) => s.setTablesLoading);
-  const addLayer = useLayerStore((s) => s.addLayer);
+  const addLayers = useLayerStore((s) => s.addLayers);
   const setError = useLayerStore((s) => s.setError);
 
   useEffect(() => {
-    if (!isOpen || !isKasaneConfigured()) return;
+    if (!isOpen) return;
     const controller = new AbortController();
     setTablesLoading(true);
-    listAllTables(controller.signal)
+    listSidTables(controller.signal)
       .then((all) => {
         setAvailableTables(all);
         setError(null);
@@ -62,7 +49,7 @@ export default function LayerSelectModal() {
 
   const fillerCount = Math.max(0, MIN_ROWS - tables.length);
 
-  const handleSelect = (table: TableRef) => addLayer(table);
+  const handleSelect = (table: SidTable) => addLayers([table]);
 
   return (
     <div className={styles.overlay}>
@@ -84,38 +71,36 @@ export default function LayerSelectModal() {
           <table className={styles.table}>
             <thead>
               <tr>
-                <th>データベース</th>
-                <th>テーブル</th>
-                <th>ディスクリプション</th>
-                <th>型</th>
-                <th>最大ズームレベル</th>
+                <th>ファイル</th>
+                <th>値の型</th>
+                <th>サイズ</th>
               </tr>
             </thead>
             <tbody>
               {tables.map((table) => (
                 <tr
-                  key={`${table.database}/${table.name}`}
+                  key={table.name}
                   className={styles.row}
                   onClick={() => handleSelect(table)}
                 >
-                  <td>{table.database}</td>
                   <td>{table.name}</td>
-                  <td>{table.description ?? ""}</td>
                   <td>
-                    <TypeBadge dataType={table.data_type} />
+                    <span className={`${styles.badge} ${styles.badgeInt}`}>
+                      {table.valueType}
+                    </span>
                   </td>
-                  <td>{table.max_zoom_level}</td>
+                  <td>{formatSize(table.size)}</td>
                 </tr>
               ))}
               {Array.from({ length: fillerCount }, (_, i) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: 罫線を引くだけの空行
                 <tr key={`filler-${i}`} className={styles.fillerRow}>
-                  <td colSpan={5}>
+                  <td colSpan={3}>
                     {i === 0 && tables.length === 0 && (
                       <div className={styles.message}>
                         {tablesLoading
-                          ? "テーブルを読み込んでいます…"
-                          : "表示できるテーブルがありません"}
+                          ? "ファイル一覧を読み込んでいます…"
+                          : "表示できるファイルがありません"}
                       </div>
                     )}
                   </td>

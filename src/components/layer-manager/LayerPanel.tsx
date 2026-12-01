@@ -1,4 +1,6 @@
 import { IconPlus } from "@tabler/icons-react";
+import { useEffect } from "react";
+import { listSidTables } from "../../api/sid/catalog";
 import { useLayerStore } from "../../stores/layerStore";
 import styles from "./LayerPanel.module.scss";
 import LayerSelectModal from "./LayerSelectModal";
@@ -8,6 +10,23 @@ export default function LayerPanel() {
   const layers = useLayerStore((s) => s.layers);
   const error = useLayerStore((s) => s.error);
   const openSelector = useLayerStore((s) => s.openSelector);
+
+  // 開いた直後から地図に何か出るよう、配信元のファイルをすべて重ねておく
+  useEffect(() => {
+    const controller = new AbortController();
+    const { setAvailableTables, addLayers, setError } =
+      useLayerStore.getState();
+    listSidTables(controller.signal)
+      .then((tables) => {
+        setAvailableTables(tables);
+        addLayers(tables);
+      })
+      .catch((e: unknown) => {
+        if ((e as Error).name === "AbortError") return;
+        setError((e as Error).message);
+      });
+    return () => controller.abort();
+  }, []);
 
   return (
     <>
