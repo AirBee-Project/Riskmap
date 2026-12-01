@@ -1,51 +1,47 @@
-import type { LayersList, MapViewState } from "@deck.gl/core";
+import type { MapViewState } from "@deck.gl/core";
 import DeckGL from "@deck.gl/react";
+import { setWorkerUrl } from "maplibre-gl";
+import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
+import { useState } from "react";
 import { Map as MapGL } from "react-map-gl/maplibre";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useMapStore } from "../../stores/mapStore";
-import { useAutoRotation } from "./hooks/useAutoRotation";
-import { useVoxelIdClipboard } from "./hooks/useVoxelIdClipboard";
-import { pickedVoxelInfo } from "./sid/sublayers";
-import { useSidTileLayer } from "./sid/useSidTileLayer";
+import styles from "./MapContainer.module.scss";
+import { useSidTileLayer } from "./useSidTileLayer";
 
-//ベースマップ
-const BASE_MAP_STYLE =
-  "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json";
+// maplibre-gl は Worker の URL を実行時に組み立てるので、Vite がそのファイルを見つけられず配信されない
+setWorkerUrl(maplibreWorkerUrl);
 
-/** deck.gl と MapLibre の配線。副作用は隣のフックに切り出してある */
+/** 配信しているデータがある新宿区。ズームはタイルを読む下限より少し寄せた値 */
+const INITIAL_VIEW_STATE = {
+  longitude: 139.7036,
+  latitude: 35.6938,
+  zoom: 17,
+  pitch: 0,
+  bearing: 0,
+};
+
 export default function MapContainer() {
-  const viewState = useMapStore((state) => state.viewState);
-  const setViewState = useMapStore((state) => state.setViewState);
-  const pickable = useMapStore((state) => state.pickable);
-
-  useAutoRotation();
-  const setHoveredVoxelId = useVoxelIdClipboard();
-
-  const layers: LayersList = useSidTileLayer();
+  const [zoom, setZoom] = useState(INITIAL_VIEW_STATE.zoom);
+  const { layers, zoomedOut } = useSidTileLayer(zoom);
 
   return (
-    <DeckGL
-      viewState={viewState}
-      onViewStateChange={(e) => setViewState(e.viewState as MapViewState)}
-      controller={true}
-      useDevicePixels={false}
-      style={{ width: "100vw", height: "100vh" }}
-      layers={layers}
-      onHover={(info) => {
-        setHoveredVoxelId(
-          pickable ? (pickedVoxelInfo(info)?.voxelId ?? null) : null,
-        );
-      }}
-      getTooltip={(info) => {
-        if (!pickable) return null;
-        const picked = pickedVoxelInfo(info);
-        if (!picked) return null;
-        return picked.value !== undefined
-          ? `${picked.voxelId} | ${picked.value}`
-          : picked.voxelId;
-      }}
-    >
-      <MapGL mapStyle={BASE_MAP_STYLE} />
-    </DeckGL>
+    <>
+      <DeckGL
+        initialViewState={INITIAL_VIEW_STATE}
+        onViewStateChange={({ viewState }) =>
+          setZoom((viewState as MapViewState).zoom)
+        }
+        controller={true}
+        useDevicePixels={false}
+        style={{ width: "100vw", height: "100vh" }}
+        layers={layers}
+      >
+        <MapGL mapStyle="https://basemaps.cartocdn.com/gl/positron-gl-style/style.json" />
+      </DeckGL>
+      <div className={styles.zoom}>
+        ズーム {zoom.toFixed(1)}
+        {zoomedOut && "（拡大すると表示）"}
+      </div>
+    </>
   );
 }

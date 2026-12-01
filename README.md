@@ -24,6 +24,5 @@ bun run preview
 | `bun run check` | Biome によるコードチェックと自動修正 |
 | `bun run format` | コードの整形 |
 | `bun run lint` | Biome によるルール違反の確認 |
-| `bun run test` | Vitest によるテストの実行 |
 | `bun run typecheck` | TypeScript の型チェック |
 | `bun run ci` | コミット前の総合チェック |

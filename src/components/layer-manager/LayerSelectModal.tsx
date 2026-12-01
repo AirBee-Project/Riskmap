@@ -16,7 +16,7 @@ export default function LayerSelectModal() {
   const closeSelector = useLayerStore((s) => s.closeSelector);
   const setAvailableTables = useLayerStore((s) => s.setAvailableTables);
   const setTablesLoading = useLayerStore((s) => s.setTablesLoading);
-  const addLayer = useLayerStore((s) => s.addLayer);
+  const addLayers = useLayerStore((s) => s.addLayers);
   const setError = useLayerStore((s) => s.setError);
 
   useEffect(() => {
@@ -49,7 +49,7 @@ export default function LayerSelectModal() {
 
   const fillerCount = Math.max(0, MIN_ROWS - tables.length);
 
-  const handleSelect = (table: SidTable) => addLayer(table);
+  const handleSelect = (table: SidTable) => addLayers([table]);
 
   return (
     <div className={styles.overlay}>

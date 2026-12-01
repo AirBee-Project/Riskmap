@@ -22,7 +22,6 @@ export default function LayerItem({ layer }: LayerItemProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const removeLayer = useLayerStore((s) => s.removeLayer);
   const updateLayer = useLayerStore((s) => s.updateLayer);
-  const commitQuery = useLayerStore((s) => s.commitQuery);
   const incrementCacheRevision = useLayerStore((s) => s.incrementCacheRevision);
 
   const [falloff, setFalloff] = useState<FalloffDraft>({
@@ -52,12 +51,10 @@ export default function LayerItem({ layer }: LayerItemProps) {
         f: toNumber(falloff.f, 0),
       },
       intScale: {
-        fn: layer.intScale.fn,
         min: toNumber(min, COLOR_SCALE_MIN),
         max: toNumber(max, COLOR_SCALE_MAX),
       },
     });
-    commitQuery();
   };
 
   // merge で1本にまとめているのでキャッシュも一括で捨てる

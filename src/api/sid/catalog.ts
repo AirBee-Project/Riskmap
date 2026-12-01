@@ -16,13 +16,10 @@ export type SidTable = {
 export const SID_MAX_ZOOM = 25;
 
 /**
- * 既定は同一オリジンの `/sid`。配信元（s3.airbee.jp）は CORS を許可しておらず、
- * 並列実行に要る COEP: require-corp の下では別オリジンの読み込みもできないため、プロキシ経由にする。
+ * 中継せずに直接読む。配信元は HTTP/2 に対応しているので、同時に多くの Range 要求を出せる。
+ * CORS を許可しているので、並列実行に要る COEP: require-corp の下でも読める
  */
-const baseUrl = new URL(
-  (import.meta.env.VITE_SID_BASE_URL ?? "/sid").replace(/\/+$/, ""),
-  self.location.href,
-);
+const BASE_URL = "https://s3.airbee.jp/public";
 
 /** ヘッダーで値の型名が始まる位置。先頭に長さ1バイトが付く */
 const VALUE_TYPE_OFFSET = 30;
@@ -60,7 +57,7 @@ async function readValueType(
 
 /** バケットの一覧（S3 の ListObjects 形式）から、読める .sid ファイルを返す */
 export async function listSidTables(signal?: AbortSignal): Promise<SidTable[]> {
-  const res = await fetch(baseUrl, { signal });
+  const res = await fetch(BASE_URL, { signal });
   if (!res.ok)
     throw new Error(`ファイル一覧の取得に失敗しました (${res.status})`);
   const xml = new DOMParser().parseFromString(await res.text(), "text/xml");
@@ -74,7 +71,7 @@ export async function listSidTables(signal?: AbortSignal): Promise<SidTable[]> {
 
   const tables = await Promise.all(
     files.map(async (file) => {
-      const url = `${baseUrl.href}/${encodeURIComponent(file.name)}`;
+      const url = `${BASE_URL}/${encodeURIComponent(file.name)}`;
       const valueType = await readValueType(url, signal).catch((e) => {
         if ((e as Error).name === "AbortError") throw e;
         return null;

@@ -142,27 +142,8 @@
   color: #6b7280;
 }
 
-.enumGrid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.35rem 1.2rem;
-  padding-left: 0.6rem;
-}
 
-.enumField {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  font-size: 0.75rem;
-  color: #374151;
-}
 
-.enumFieldLabel {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 .saveButton {
   width: 100%;
@@ -188,9 +169,3 @@
   }
 }
 
-.note {
-  padding-left: 0.6rem;
-  color: #9ca3af;
-  font-size: 0.65rem;
-  line-height: 1.4;
-}
