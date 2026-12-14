@@ -1,7 +1,7 @@
-import type { Layer } from "../stores/layerStore";
+import type { SidGraph } from "../graph/model";
 import type { VoxelTile } from "./voxelTile";
 
-export type TileRequest = { layers: Layer[]; x: number; y: number; z: number };
+export type TileRequest = { graph: SidGraph; x: number; y: number; z: number };
 
 export type SidWorkerRequest =
   | ({ type: "tile"; id: number } & TileRequest)

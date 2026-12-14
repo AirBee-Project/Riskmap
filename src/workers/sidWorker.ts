@@ -1,13 +1,14 @@
-import { enableParallel } from "@airbee-project/spatial-id/collection";
+import { enableParallel } from "@airbee-project/spatial-id";
 import { SpatialIdMap } from "@airbee-project/spatial-id/collection/http";
 import { Query, type ReadAsync } from "@airbee-project/spatial-id/query";
 import { RangeId, ZoomLevel } from "@airbee-project/spatial-id/spatial-id";
-import { SID_MAX_ZOOM, type SidTable } from "../api/sid/catalog";
+import { findSidTable, type SidTable } from "../api/sid/catalog";
 import {
   COLOR_SCALE_MAX,
   COLOR_SCALE_MIN,
-  type Layer,
-} from "../stores/layerStore";
+  type SidGraph,
+  type SidNodeData,
+} from "../graph/model";
 import type {
   SidWorkerRequest,
   SidWorkerResponse,
@@ -15,13 +16,10 @@ import type {
 } from "./sidWorkerClient";
 import { VoxelTile } from "./voxelTile";
 
+type SidQuery = Query<number, ReadAsync>;
+
 /** タイル1枚のクエリ評価とジオメトリ生成を Worker の中で済ませ、結果だけを転送する */
 class TileEvaluator {
-  /** 2^6 = 64 分割で1セルが約 2px。これより細かくしても画面に出ない */
-  private static readonly DETAIL_LEVELS = 6;
-  /** falloff の距離と、高さを揃える押し出しは、このズームのマス目で決めてある */
-  private static readonly BASE_Z = 23;
-
   // コレクションや Query を作る前に済ませる必要がある。
   // 並列に使えない環境（クロスオリジン分離なし）では false が返り、単一スレッドで動く
   private readonly parallel = enableParallel();
@@ -68,7 +66,7 @@ class TileEvaluator {
   }
 
   private async evaluate(
-    { layers, x, y, z }: TileRequest,
+    { graph, x, y, z }: TileRequest,
     signal: AbortSignal,
   ): Promise<VoxelTile> {
     const zoom = ZoomLevel.create(z);
@@ -88,60 +86,165 @@ class TileEvaluator {
     );
 
     await this.parallel;
-    const outputZoom = Math.min(SID_MAX_ZOOM, z + TileEvaluator.DETAIL_LEVELS);
     const read = async () => {
-      const queries = await Promise.all(
-        layers.map(async (layer) =>
-          this.layerQuery(
-            Query.from(await this.open(layer.table)),
-            layer,
-            outputZoom,
-          ),
-        ),
-      );
-      return (
-        queries
-          .reduce((merged, query) => merged.merge(query, "max"))
-          .extrudeF(TileEvaluator.BASE_Z, 0, 19, "max")
-          // signal を渡すと、評価中の Wasm を途中で止めて panic し、以後のタイルが読めなくなる
-          .get(tile)
-      );
+      const query = await this.compile(graph);
+      // signal を渡すと、評価中の Wasm を途中で止めて panic し、以後のタイルが読めなくなる
+      return query?.get(tile);
+    };
+    const build = async () => {
+      const result = await read();
+      return VoxelTile.build(result ? [...result] : []);
     };
     try {
-      return VoxelTile.build([...(await read())]);
+      return await build();
     } catch (e) {
       if (signal.aborted || !String(e).includes("modified after it was opened"))
         throw e;
       // サーバー側でファイルが差し替わると、開いたままのハンドルは以後ずっと失敗する。
       // 開き直さない限り復旧しないので、キャッシュを捨てて1回だけやり直す
-      for (const { table } of layers) this.maps.delete(table.url);
-      return VoxelTile.build([...(await read())]);
+      this.maps.clear();
+      return await build();
     }
   }
 
-  private layerQuery(
-    source: Query<number, ReadAsync>,
-    { falloff, intScale }: Layer,
-    outputZoom: number,
-  ): Query<number, ReadAsync> {
-    // 出力より細かいマス目で広げても見た目はほぼ変わらず、マスが増えて評価が重くなる。
-    // そこで出力ズームのマス目で広げ、距離はおよそ同じ長さになるマス数に丸める
-    const falloffZoom = Math.min(outputZoom, TileEvaluator.BASE_Z);
-    const cells = (n: number) =>
-      Math.round(n * 2 ** (falloffZoom - TileEvaluator.BASE_Z));
+  /**
+   * グラフを出力ノードからさかのぼって Query に組み立てる。
+   * つながっていないノードは評価せず、出力に届く経路がなければ `undefined` を返す。
+   */
+  private async compile(
+    graph: SidGraph,
+  ): Promise<SidQuery | undefined> {
+    const data = new Map(graph.nodes.map((node) => [node.id, node.data]));
+    const inputs = new Map<string, string[]>();
+    for (const edge of graph.edges) {
+      const sources = inputs.get(edge.target) ?? [];
+      sources[edge.handle] = edge.source;
+      inputs.set(edge.target, sources);
+    }
 
-    let query = source.zoomOut(outputZoom, "max");
-    if (cells(falloff.x) > 0)
-      query = query.falloffX(falloffZoom, cells(falloff.x), "max");
-    if (cells(falloff.y) > 0)
-      query = query.falloffY(falloffZoom, cells(falloff.y), "max");
-    if (cells(falloff.f) > 0)
-      query = query.falloffF(falloffZoom, cells(falloff.f), "max");
+    const built = new Map<string, Promise<SidQuery | undefined>>();
+    const build = (id: string, path: ReadonlySet<string>) => {
+      const cached = built.get(id);
+      if (cached) return cached;
+      const pending = this.buildNode(id, data, inputs, path, build);
+      built.set(id, pending);
+      return pending;
+    };
 
-    const { min, max } = intScale;
-    if (min === COLOR_SCALE_MIN && max === COLOR_SCALE_MAX) return query;
+    const output = graph.nodes.find((node) => node.data.kind === "output");
+    if (!output) return undefined;
+    return build(output.id, new Set());
+  }
+
+  private async buildNode(
+    id: string,
+    data: ReadonlyMap<string, SidNodeData>,
+    inputs: ReadonlyMap<string, string[]>,
+    path: ReadonlySet<string>,
+    build: (
+      id: string,
+      path: ReadonlySet<string>,
+    ) => Promise<SidQuery | undefined>
+  ): Promise<SidQuery | undefined> {
+    // 環があると組み立てが終わらないので、通ってきたノードに戻ったら切る
+    if (path.has(id)) return undefined;
+    const node = data.get(id);
+    if (!node) return undefined;
+
+    if (node.kind === "source") {
+      const table = findSidTable(node.tableId);
+      if (!table) return undefined;
+      return Query.from(await this.open(table));
+    }
+
+    const here = new Set(path).add(id);
+    const sources = inputs.get(id) ?? [];
+    const [first, second] = await Promise.all([
+      sources[0] === undefined ? undefined : build(sources[0], here),
+      sources[1] === undefined ? undefined : build(sources[1], here),
+    ]);
+
+    if (node.kind === "merge") {
+      // 片側だけつながっているあいだは、そのまま通す
+      if (!first || !second) return first ?? second;
+      return first.merge(second, node.policy);
+    }
+    if (!first) return undefined;
+    return this.applyUnary(node, first);
+  }
+
+  private applyUnary(
+    node: Exclude<SidNodeData, { kind: "source" | "merge" }>,
+    input: SidQuery,
+  ): SidQuery {
+    switch (node.kind) {
+      case "output":
+        return input;
+      case "zoomOut":
+        return input.zoomOutFxy(node.z, node.policy);
+      case "falloff":
+        return TileEvaluator.falloff(node, input);
+      case "extrude":
+        return TileEvaluator.extrude(node, input);
+      case "shift":
+        return TileEvaluator.shift(node, input);
+      case "scale":
+        return TileEvaluator.scale(node, input);
+    }
+  }
+
+  private static falloff(
+    node: Extract<SidNodeData, { kind: "falloff" }>,
+    input: SidQuery,
+  ): SidQuery {
+    const { z, radius } = node;
+    if (radius <= 0) return input;
+    const options = {
+      pattern: node.pattern,
+      ...(node.direction === "both" ? {} : { direction: node.direction }),
+    };
+    const apply = {
+      x: input.falloffX,
+      y: input.falloffY,
+      f: input.falloffF,
+    }[node.axis];
+    return apply.call(input, z, radius, node.policy, options);
+  }
+
+  private static extrude(
+    { axis, z, start, end, policy }: Extract<SidNodeData, { kind: "extrude" }>,
+    input: SidQuery,
+  ): SidQuery {
+    const apply = {
+      x: input.extrudeX,
+      y: input.extrudeY,
+      f: input.extrudeF,
+    }[axis];
+    return apply.call(input, z, start, end, policy);
+  }
+
+  private static shift(
+    { axis, z, index }: Extract<SidNodeData, { kind: "shift" }>,
+    input: SidQuery,
+  ): SidQuery {
+    const apply = { x: input.shiftX, y: input.shiftY, f: input.shiftF }[axis];
+    return apply.call(input, z, index);
+  }
+
+  private static scale(
+    { min, max }: Extract<SidNodeData, { kind: "scale" }>,
+    input: SidQuery,
+  ): SidQuery {
+    if (min === COLOR_SCALE_MIN && max === COLOR_SCALE_MAX) return input;
     const gain = (max - min) / (COLOR_SCALE_MAX - COLOR_SCALE_MIN);
-    return query.mapValues((value) => Math.round(value * gain + min));
+    // 値は COLOR_SCALE_MIN〜COLOR_SCALE_MAX の整数に収まるので、対応表を全部並べられる
+    return input.remapOr(
+      Array.from({ length: COLOR_SCALE_MAX - COLOR_SCALE_MIN + 1 }, (_, i) => {
+        const value = COLOR_SCALE_MIN + i;
+        return [value, Math.round(value * gain + min)] as const;
+      }),
+      min,
+    );
   }
 
   private open({ url, valueType }: SidTable) {

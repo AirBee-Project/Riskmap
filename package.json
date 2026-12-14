@@ -14,12 +14,13 @@
     "ci": "biome ci . && bun run typecheck"
   },
   "dependencies": {
-    "@airbee-project/spatial-id": "https://github.com/AirBee-Project/spatial-id-ts/releases/download/v0.10.4/airbee-project-spatial-id-0.10.4.tgz",
+    "@airbee-project/spatial-id": "github:AirBee-Project/spatial-id#ts-dist",
     "@deck.gl/core": "^9.4.2",
     "@deck.gl/geo-layers": "^9.4.2",
     "@deck.gl/layers": "^9.4.2",
     "@deck.gl/react": "^9.4.2",
     "@tabler/icons-react": "^3.54.0",
+    "@xyflow/react": "^13.1.0",
     "maplibre-gl": "^6.20.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

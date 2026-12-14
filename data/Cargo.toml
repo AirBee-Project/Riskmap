@@ -5,6 +5,7 @@ members = [
     "plateau-bldg",
     "plateau-common",
     "plateau-tran",
+    "sample-sid",
 ]
 
 [workspace.package]

@@ -1,14 +1,24 @@
 import type { DiskValueType } from "@airbee-project/spatial-id/collection/http";
 
-/** 数値として読めない型（bool, string）は色に変換できないので扱わない */
-export type NumericValueType = Exclude<DiskValueType, "bool" | "string">;
+/** 数値として読めない型（empty, boolean, string, 列挙型）は色に変換できないので扱わない */
+export type NumericValueType = Extract<
+  DiskValueType,
+  | "uint8"
+  | "uint16"
+  | "uint32"
+  | "uint64"
+  | "int8"
+  | "int16"
+  | "int32"
+  | "int64"
+>;
 
 export type SidTable = {
-  /** バケット内のキー。拡張子込み */
+  id: string;
   name: string;
+  description: string;
   /** Worker からも読めるよう絶対URLにしてある */
   url: string;
-  size: number;
   valueType: NumericValueType;
 };
 
@@ -21,63 +31,32 @@ export const SID_MAX_ZOOM = 25;
  */
 const BASE_URL = "https://s3.airbee.jp/public";
 
-/** ヘッダーで値の型名が始まる位置。先頭に長さ1バイトが付く */
-const VALUE_TYPE_OFFSET = 30;
-const HEADER_BYTES = 64;
-const NUMERIC_TYPES: readonly string[] = [
-  "u8",
-  "u16",
-  "u32",
-  "u64",
-  "i8",
-  "i16",
-  "i32",
-  "i64",
-] satisfies NumericValueType[];
+export const SID_TABLES: readonly SidTable[] = [
+  {
+    id: "sample",
+    name: "サンプル（東京駅周辺）",
+    description: "data/sample-sid が書き出す確認用のデータ。中心ほど値が高い円",
+    url: new URL("/sample/tokyo_sample.sid", self.location.origin).href,
+    valueType: "uint8",
+  },
+  {
+    id: "tokyo-bldg",
+    name: "東京23区 建物リスク",
+    description: "PLATEAU の建物から求めた、23区のリスク値",
+    url: `${BASE_URL}/tokyo_23ku_risk.bldg.sid`,
+    valueType: "uint8",
+  },
+  {
+    id: "tokyo-tran",
+    name: "東京23区 交通リスク",
+    description: "PLATEAU の道路・鉄道から求めた、23区のリスク値",
+    url: `${BASE_URL}/tokyo_23ku_risk.tran.sid`,
+    valueType: "uint8",
+  },
+];
 
-/** Wasm を読み込まずに型名を知るため、ヘッダーだけを直接読む */
-async function readValueType(
-  url: string,
-  signal?: AbortSignal,
-): Promise<NumericValueType | null> {
-  const res = await fetch(url, {
-    headers: { Range: `bytes=0-${HEADER_BYTES - 1}` },
-    signal,
-  });
-  if (!res.ok) return null;
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  const name = new TextDecoder().decode(
-    bytes.subarray(
-      VALUE_TYPE_OFFSET + 1,
-      VALUE_TYPE_OFFSET + 1 + bytes[VALUE_TYPE_OFFSET],
-    ),
-  );
-  return NUMERIC_TYPES.includes(name) ? (name as NumericValueType) : null;
-}
+export const findSidTable = (id: string): SidTable | undefined =>
+  SID_TABLES.find((table) => table.id === id);
 
-/** バケットの一覧（S3 の ListObjects 形式）から、読める .sid ファイルを返す */
-export async function listSidTables(signal?: AbortSignal): Promise<SidTable[]> {
-  const res = await fetch(BASE_URL, { signal });
-  if (!res.ok)
-    throw new Error(`ファイル一覧の取得に失敗しました (${res.status})`);
-  const xml = new DOMParser().parseFromString(await res.text(), "text/xml");
-
-  const files = [...xml.getElementsByTagName("Contents")]
-    .map((el) => ({
-      name: el.getElementsByTagName("Key")[0]?.textContent ?? "",
-      size: Number(el.getElementsByTagName("Size")[0]?.textContent ?? 0),
-    }))
-    .filter((file) => file.name.endsWith(".sid"));
-
-  const tables = await Promise.all(
-    files.map(async (file) => {
-      const url = `${BASE_URL}/${encodeURIComponent(file.name)}`;
-      const valueType = await readValueType(url, signal).catch((e) => {
-        if ((e as Error).name === "AbortError") throw e;
-        return null;
-      });
-      return valueType ? { ...file, url, valueType } : null;
-    }),
-  );
-  return tables.filter((table) => table !== null);
-}
+/** 起動時のグラフが読むファイル。配信中のものを足すときはここに並べる */
+export const DEFAULT_SOURCE_IDS: readonly string[] = ["sample"];

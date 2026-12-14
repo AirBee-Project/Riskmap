@@ -11,10 +11,10 @@ import { useSidTileLayer } from "./useSidTileLayer";
 // maplibre-gl は Worker の URL を実行時に組み立てるので、Vite がそのファイルを見つけられず配信されない
 setWorkerUrl(maplibreWorkerUrl);
 
-/** 配信しているデータがある新宿区。ズームはタイルを読む下限より少し寄せた値 */
+/** サンプルデータがある東京駅周辺。ズームはタイルを読む下限より少し寄せた値 */
 const INITIAL_VIEW_STATE = {
-  longitude: 139.7036,
-  latitude: 35.6938,
+  longitude: 139.767,
+  latitude: 35.681,
   zoom: 17,
   pitch: 0,
   bearing: 0,
@@ -22,7 +22,7 @@ const INITIAL_VIEW_STATE = {
 
 export default function MapContainer() {
   const [zoom, setZoom] = useState(INITIAL_VIEW_STATE.zoom);
-  const { layers, zoomedOut } = useSidTileLayer(zoom);
+  const { layers } = useSidTileLayer();
 
   return (
     <>
@@ -33,14 +33,13 @@ export default function MapContainer() {
         }
         controller={true}
         useDevicePixels={false}
-        style={{ width: "100vw", height: "100vh" }}
+        style={{ width: "100%", height: "100%" }}
         layers={layers}
       >
         <MapGL mapStyle="https://basemaps.cartocdn.com/gl/positron-gl-style/style.json" />
       </DeckGL>
       <div className={styles.zoom}>
         ズーム {zoom.toFixed(1)}
-        {zoomedOut && "（拡大すると表示）"}
       </div>
     </>
   );

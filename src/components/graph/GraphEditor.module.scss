@@ -1,0 +1,65 @@
+.editor {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #11141c;
+
+  :global(.react-flow__edge-path) {
+    stroke: #6ea8fe;
+    stroke-width: 1.5;
+  }
+
+  :global(.react-flow__attribution) {
+    display: none;
+  }
+}
+
+.toolbar {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  background: rgb(23 27 36 / 92%);
+  border: 1px solid #39404f;
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+.label {
+  color: #9aa4b8;
+  font-size: 11px;
+  margin-right: 2px;
+}
+
+.add {
+  background: #232936;
+  border: 1px solid #39404f;
+  border-radius: 4px;
+  color: #e6e9ef;
+  font-size: 11px;
+  padding: 3px 8px;
+  cursor: pointer;
+
+  &:hover {
+    background: #2d3443;
+    border-color: #4d566b;
+  }
+}
+
+.error {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  z-index: 5;
+  max-width: 60%;
+  background: rgb(60 22 22 / 94%);
+  border: 1px solid #7a3b3b;
+  border-radius: 6px;
+  color: #ffc9c9;
+  font-size: 11px;
+  padding: 6px 10px;
+}

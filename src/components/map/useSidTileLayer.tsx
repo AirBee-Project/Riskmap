@@ -2,7 +2,8 @@ import { TileLayer, _Tileset2D as Tileset2D } from "@deck.gl/geo-layers";
 import { SolidPolygonLayer } from "@deck.gl/layers";
 import { useMemo } from "react";
 import { SID_MAX_ZOOM } from "../../api/sid/catalog";
-import { useLayerStore } from "../../stores/layerStore";
+import type { SidGraph } from "../../graph/model";
+import { toSidGraph, useGraphStore } from "../../graph/store";
 import { SidWorkerClient } from "../../workers/sidWorkerClient";
 import type { VoxelTile } from "../../workers/voxelTile";
 
@@ -26,22 +27,19 @@ class CenterFirstTileset extends Tileset2D {
   }
 }
 
-/**
- * これより引いた視点ではタイルを読まない。ライブラリは集約する前の葉をタイルの範囲ぶん全部読むので、
- * 1段引くごとにタイル1枚で読む量がおよそ4倍になる。タイルが 512px なので、地図のズームでは 15.5 以上で読む
- */
-const MIN_TILE_ZOOM = 13;
+export function useSidTileLayer() {
+  const nodes = useGraphStore((s) => s.nodes);
+  const edges = useGraphStore((s) => s.edges);
+  const cacheRevision = useGraphStore((s) => s.cacheRevision);
 
-export function useSidTileLayer(zoom: number) {
-  const layers = useLayerStore((s) => s.layers);
-  const cacheRevision = useLayerStore((s) => s.cacheRevision);
-  // TileLayer と同じ丸め方。512px のタイルは地図のズームより1段粗い
-  const zoomedOut = Math.round(zoom - 1) < MIN_TILE_ZOOM;
+  // ノードを動かしただけで読み直さないよう、評価に関わる部分が変わったときだけ作り直す
+  const graphKey = JSON.stringify(toSidGraph(nodes, edges));
+  const graph = useMemo(() => JSON.parse(graphKey) as SidGraph, [graphKey]);
+  const hasSource = graph.nodes.some((n) => n.data.kind === "source");
 
-  // minZoom で止めると、引く前に始めた読み込みが取り消されずに続く。レイヤーごと外せば取り消される
   const tileLayers = useMemo(
     () =>
-      layers.length === 0 || zoomedOut
+      !hasSource
         ? []
         : [
             new TileLayer<VoxelTile>({
@@ -58,9 +56,9 @@ export function useSidTileLayer(zoom: number) {
               debounceTime: 50,
               refinementStrategy: "no-overlap",
               getTileData: ({ index, signal }) =>
-                SidWorkerClient.shared.fetchTile({ layers, ...index }, signal),
-              // レイヤーを変えたら、表示中のタイルを残したまま読み直す
-              updateTriggers: { getTileData: layers },
+                SidWorkerClient.shared.fetchTile({ graph, ...index }, signal),
+              // グラフを変えたら、表示中のタイルを残したまま読み直す
+              updateTriggers: { getTileData: graphKey },
               renderSubLayers: ({ id, data }) =>
                 data?.length
                   ? new SolidPolygonLayer({
@@ -81,7 +79,7 @@ export function useSidTileLayer(zoom: number) {
                   : null,
             }),
           ],
-    [layers, cacheRevision, zoomedOut],
+    [graph, graphKey, hasSource, cacheRevision],
   );
-  return { layers: tileLayers, zoomedOut };
+  return { layers: tileLayers };
 }

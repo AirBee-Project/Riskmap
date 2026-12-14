@@ -1,0 +1,41 @@
+.app {
+  display: flex;
+  flex-direction: row;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: #11141c;
+}
+
+.map {
+  position: relative;
+  flex: none;
+  min-width: 0;
+}
+
+.splitter {
+  flex: none;
+  box-sizing: border-box;
+  margin: 0;
+  width: 8px;
+  background: #232936;
+  border: none;
+  border-left: 1px solid #39404f;
+  border-right: 1px solid #39404f;
+  cursor: col-resize;
+
+  &:hover,
+  &.dragging {
+    background: #39445c;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #6ea8fe;
+    outline-offset: -2px;
+  }
+}
+
+.editor {
+  flex: 1 1 auto;
+  min-width: 0;
+}

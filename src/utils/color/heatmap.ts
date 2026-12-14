@@ -1,4 +1,4 @@
-import { COLOR_SCALE_MAX, COLOR_SCALE_MIN } from "../../stores/layerStore";
+import { COLOR_SCALE_MAX, COLOR_SCALE_MIN } from "../../graph/model";
 
 /**
  * 値を色相 240°（青、小）〜0°（赤、大）の RGBA にする。
