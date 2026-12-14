@@ -38,6 +38,23 @@ S3 アップロードは環境変数 `S3_BUCKET` を設定したときだけ有�
 
 [gsi-dem.nomad.hcl](./gsi-dem.nomad.hcl) を使い、GitHub リポジトリから直接ビルド・実行できます。
 
+Web 画面の「HCL Variable Values」欄（または `-var-file`）には次のように設定します。
+
+```hcl
+datacenters           = ["<データセンター>"]
+s3_endpoint           = "https://s3.example.com"
+aws_access_key_id     = "<キー>"
+aws_secret_access_key = "<シークレット>"
+
+# 任意（省略時は .nomad.hcl の既定値）
+# repo_ref   = "main"
+# s3_bucket  = "public"
+# s3_prefix  = "riskmap/gsi-dem"
+# extra_args = "--bbox 35.67,139.75,35.69,139.78 --max-tiles 2"
+```
+
+CLI から実行する例は次のとおりです。
+
 ```sh
 nomad job run \
   -var='datacenters=["<データセンター>"]' \

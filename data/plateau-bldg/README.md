@@ -43,6 +43,23 @@ S3 アップロードは環境変数 `S3_BUCKET` を設定したときだけ有�
 
 [plateau-bldg.nomad.hcl](./plateau-bldg.nomad.hcl) を使い、GitHub リポジトリから直接ビルド・実行できます。
 
+Web 画面の「HCL Variable Values」欄（または `-var-file`）には次のように設定します。
+
+```hcl
+datacenters           = ["<データセンター>"]
+s3_endpoint           = "https://s3.example.com"
+aws_access_key_id     = "<キー>"
+aws_secret_access_key = "<シークレット>"
+
+# 任意（省略時は .nomad.hcl の既定値）
+# repo_ref   = "main"
+# s3_bucket  = "public"
+# s3_prefix  = "riskmap/plateau-bldg"
+# extra_args = "--city 13101 --max-files 1"
+```
+
+CLI から実行する例は次のとおりです。
+
 ```sh
 nomad job run \
   -var='datacenters=["<データセンター>"]' \
