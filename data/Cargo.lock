@@ -1431,6 +1431,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "plateau-tran"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "compio",
+ "object_store",
+ "rayon",
+ "serde",
+ "serde_json",
+ "spatial-id",
+ "tokio",
+ "ureq",
+]
+
+[[package]]
 name = "polling"
 version = "3.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

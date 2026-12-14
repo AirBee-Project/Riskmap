@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "plateau-bldg",
+    "plateau-tran",
 ]
 
 [workspace.package]
