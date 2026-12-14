@@ -8,7 +8,7 @@ use std::thread;
 use anyhow::{Result, anyhow};
 use clap::Parser;
 use plateau_common::{
-    CitySummary, FeatureType, PlateauCache, PlateauClient, S3Config, S3Uploader,
+    CitySummary, FeatureType, GmlCacheEvictor, PlateauCache, PlateauClient, S3Uploader,
 };
 
 use crate::converter::{AttrKind, BldgSidWriter, CompactPolicy};
@@ -20,6 +20,10 @@ struct Cli {
     #[arg(long, default_value = "cache/plateau")]
     cache_dir: PathBuf,
 
+    /// GML キャッシュの最大サイズ (MiB)。0 で処理済み GML を逐次削除する
+    #[arg(long, default_value_t = 0, env = "CACHE_MAX_MB")]
+    cache_max_mb: u64,
+
     /// .sid ファイルの出力先ディレクトリ
     #[arg(long, default_value = "output/plateau-bldg")]
     output_dir: PathBuf,
@@ -28,25 +32,13 @@ struct Cli {
     #[arg(long, default_value_t = 25)]
     zoom: u8,
 
-    /// 処理する自治体数の上限（テスト用）
-    #[arg(long)]
-    max_cities: Option<usize>,
-
     /// 処理する GML ファイル数の上限（テスト用）
     #[arg(long)]
     max_files: Option<usize>,
 
-    /// 処理する建物数の上限（テスト用）
-    #[arg(long)]
-    max_buildings: Option<usize>,
-
     /// 対象の市区町村コード（カンマ区切り・複数指定可）
     #[arg(long, value_delimiter = ',')]
     city: Vec<String>,
-
-    /// 対象の都道府県コード（カンマ区切り・複数指定可）
-    #[arg(long, value_delimiter = ',')]
-    pref: Vec<String>,
 
     /// 出力する属性（省略時は全属性）
     #[arg(long, value_delimiter = ',')]
@@ -55,30 +47,6 @@ struct Cli {
     /// API レスポンスのキャッシュを無視して再取得する
     #[arg(long)]
     refresh_cache: bool,
-
-    /// 自動 compact を開始する最小ファイルサイズ (MiB)
-    #[arg(long, default_value_t = 64)]
-    compact_min_mb: u64,
-
-    /// 前回 compact 後のサイズに対する自動 compact 発火倍率
-    #[arg(long, default_value_t = 2.0)]
-    compact_ratio: f64,
-
-    /// 書き出した .sid ファイルをアップロードする S3 バケット名
-    #[arg(long)]
-    s3_bucket: Option<String>,
-
-    /// S3 オブジェクトキーのプレフィックス
-    #[arg(long)]
-    s3_prefix: Option<String>,
-
-    /// S3 互換ストレージのエンドポイント URL（未指定時は AWS_ENDPOINT_URL を参照）
-    #[arg(long)]
-    s3_endpoint: Option<String>,
-
-    /// S3 のリージョン（未指定時は AWS_REGION を参照）
-    #[arg(long)]
-    s3_region: Option<String>,
 }
 
 struct PrefetchedGml {
@@ -124,13 +92,14 @@ fn spawn_prefetcher(
                     if max_files.is_some_and(|max| sent_files >= max) {
                         return;
                     }
-                    let gml_path = match cache.gml_file(&client, &catalog.city_code, catalog.year, spec) {
-                        Ok(path) => path,
-                        Err(err) => {
-                            let _ = tx.send(Err(err));
-                            return;
-                        }
-                    };
+                    let gml_path =
+                        match cache.gml_file(&client, &catalog.city_code, catalog.year, spec) {
+                            Ok(path) => path,
+                            Err(err) => {
+                                let _ = tx.send(Err(err));
+                                return;
+                            }
+                        };
                     sent_files += 1;
                     let item = PrefetchedGml {
                         city_code: catalog.city_code.clone(),
@@ -165,33 +134,14 @@ fn main() -> Result<()> {
             .collect()
     };
 
-    let s3_uploader = cli
-        .s3_bucket
-        .as_ref()
-        .map(|bucket| {
-            S3Uploader::new(&S3Config {
-                bucket: bucket.clone(),
-                prefix: cli.s3_prefix.clone(),
-                endpoint: cli.s3_endpoint.clone(),
-                region: cli.s3_region.clone(),
-            })
-        })
-        .transpose()?;
-
+    let s3_uploader = S3Uploader::from_env()?;
     let client = PlateauClient::default();
     let cache = PlateauCache::new(cli.cache_dir.clone(), cli.refresh_cache, FeatureType::Bldg);
 
     let mut cities = cache.cities(&client)?;
-    if !cli.pref.is_empty() {
-        let prefs: HashSet<&str> = cli.pref.iter().map(String::as_str).collect();
-        cities.retain(|c| prefs.contains(c.pref_code.as_str()));
-    }
     if !cli.city.is_empty() {
         let codes: HashSet<&str> = cli.city.iter().map(String::as_str).collect();
         cities.retain(|c| codes.contains(c.city_code.as_str()));
-    }
-    if let Some(max_cities) = cli.max_cities {
-        cities.truncate(max_cities);
     }
 
     println!(
@@ -202,24 +152,19 @@ fn main() -> Result<()> {
     );
 
     let compact_policy = CompactPolicy {
-        min_bytes: cli.compact_min_mb.saturating_mul(1024 * 1024),
-        growth_ratio: cli.compact_ratio.max(1.1),
+        min_bytes: 64 * 1024 * 1024,
+        growth_ratio: 2.0,
     };
     let writer = BldgSidWriter::open(&cli.output_dir, cli.zoom, &attrs, compact_policy)?;
     let (rx, prefetcher) =
         spawn_prefetcher(cities, cli.cache_dir, cli.refresh_cache, cli.max_files);
 
+    let mut evictor = GmlCacheEvictor::new(Some(cli.cache_max_mb.saturating_mul(1024 * 1024)));
     let mut processed_files = 0usize;
     let mut processed_buildings = 0usize;
 
     for item in rx {
         let item = item?;
-        let remaining_buildings = cli
-            .max_buildings
-            .map(|max| max.saturating_sub(processed_buildings));
-        if remaining_buildings == Some(0) {
-            break;
-        }
         if item.is_city_start {
             println!(
                 "[{}] {} ({}年, {} ファイル)",
@@ -227,7 +172,8 @@ fn main() -> Result<()> {
             );
         }
 
-        let count = writer.ingest_gml_file(&item.gml_path, remaining_buildings)?;
+        let count = writer.ingest_gml_file(&item.gml_path, None)?;
+        evictor.on_processed(item.gml_path);
         processed_files += 1;
         processed_buildings += count;
         println!(
@@ -238,15 +184,8 @@ fn main() -> Result<()> {
         if item.is_city_end {
             writer.checkpoint()?;
         }
-        if cli
-            .max_buildings
-            .is_some_and(|max| processed_buildings >= max)
-        {
-            break;
-        }
     }
 
-    // 早期終了時に先読みスレッドを停止させてから終了処理を行う
     prefetcher
         .join()
         .map_err(|_| anyhow!("先読みスレッドがパニックしました"))?;

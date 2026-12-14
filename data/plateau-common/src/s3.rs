@@ -11,14 +11,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::runtime::Builder;
 use tokio::task::JoinSet;
 
-#[derive(Debug, Clone)]
-pub struct S3Config {
-    pub bucket: String,
-    pub prefix: Option<String>,
-    pub endpoint: Option<String>,
-    pub region: Option<String>,
-}
-
 pub struct S3Uploader {
     store: Arc<dyn ObjectStore>,
     prefix: Option<String>,
@@ -28,15 +20,27 @@ impl S3Uploader {
     const CHUNK_BYTES: usize = 8 * 1024 * 1024;
     const MAX_CONCURRENCY: usize = 4;
 
-    pub fn new(config: &S3Config) -> Result<Self> {
-        let mut builder = AmazonS3Builder::from_env().with_bucket_name(&config.bucket);
-        if let Some(region) = &config.region {
+    /// `S3_BUCKET` が設定されている場合のみ S3 アップローダを構築する。
+    pub fn from_env() -> Result<Option<Self>> {
+        let Ok(bucket) = std::env::var("S3_BUCKET") else {
+            return Ok(None);
+        };
+        if bucket.is_empty() {
+            return Ok(None);
+        }
+        let prefix = std::env::var("S3_PREFIX").ok().filter(|s| !s.is_empty());
+        let endpoint = std::env::var("AWS_ENDPOINT_URL")
+            .ok()
+            .filter(|s| !s.is_empty());
+        let region = std::env::var("AWS_REGION")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .or_else(|| endpoint.as_ref().map(|_| "us-east-1".to_owned()));
+
+        let mut builder = AmazonS3Builder::from_env().with_bucket_name(&bucket);
+        if let Some(region) = region {
             builder = builder.with_region(region);
         }
-        let endpoint = config
-            .endpoint
-            .clone()
-            .or_else(|| std::env::var("AWS_ENDPOINT_URL").ok());
         if let Some(endpoint) = endpoint {
             let allow_http = endpoint.starts_with("http://");
             builder = builder
@@ -47,10 +51,10 @@ impl S3Uploader {
         let store = builder
             .build()
             .context("S3 クライアントの初期化に失敗しました")?;
-        Ok(Self {
+        Ok(Some(Self {
             store: Arc::new(store),
-            prefix: config.prefix.clone(),
-        })
+            prefix,
+        }))
     }
 
     pub fn upload_files(&self, files: &[(PathBuf, String)]) -> Result<()> {

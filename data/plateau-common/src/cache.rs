@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
@@ -158,6 +159,48 @@ impl PlateauCache {
     }
 }
 
+/// 処理済み GML キャッシュを指定容量以内に収めるため、古い順に逐次削除する。
+pub struct GmlCacheEvictor {
+    max_bytes: Option<u64>,
+    retained: VecDeque<(PathBuf, u64)>,
+    total_bytes: u64,
+}
+
+impl GmlCacheEvictor {
+    pub fn new(max_bytes: Option<u64>) -> Self {
+        Self {
+            max_bytes,
+            retained: VecDeque::new(),
+            total_bytes: 0,
+        }
+    }
+
+    pub fn on_processed(&mut self, path: PathBuf) {
+        let Some(limit) = self.max_bytes else {
+            return;
+        };
+        if limit == 0 {
+            let _ = fs::remove_file(&path);
+            return;
+        }
+        let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        // 単一ファイルだけで上限を超える場合は保持せず即削除する
+        if size > limit {
+            let _ = fs::remove_file(&path);
+            return;
+        }
+        self.retained.push_back((path, size));
+        self.total_bytes = self.total_bytes.saturating_add(size);
+        while self.total_bytes > limit {
+            let Some((old_path, old_size)) = self.retained.pop_front() else {
+                break;
+            };
+            let _ = fs::remove_file(old_path);
+            self.total_bytes = self.total_bytes.saturating_sub(old_size);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,6 +243,40 @@ mod tests {
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].city_code, "13101");
         assert!(!PlateauCache::tmp_path(&path).exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// キャッシュ上限0で即削除され上限指定時は古い順に削除される
+    #[test]
+    fn evictor_deletes_immediately_at_zero_and_evicts_oldest_over_limit() {
+        let dir = std::env::temp_dir().join(format!("plateau-evict-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let f0 = dir.join("f0.gml");
+        fs::write(&f0, b"12345").unwrap();
+        let mut zero = GmlCacheEvictor::new(Some(0));
+        zero.on_processed(f0.clone());
+        assert!(!f0.exists());
+
+        let f1 = dir.join("f1.gml");
+        let f2 = dir.join("f2.gml");
+        let f3 = dir.join("f3.gml");
+        fs::write(&f1, b"12345").unwrap();
+        fs::write(&f2, b"12345").unwrap();
+        fs::write(&f3, b"12345").unwrap();
+
+        let mut capped = GmlCacheEvictor::new(Some(10));
+        capped.on_processed(f1.clone());
+        capped.on_processed(f2.clone());
+        assert!(f1.exists());
+        assert!(f2.exists());
+
+        capped.on_processed(f3.clone());
+        assert!(!f1.exists());
+        assert!(f2.exists());
+        assert!(f3.exists());
 
         let _ = fs::remove_dir_all(&dir);
     }
