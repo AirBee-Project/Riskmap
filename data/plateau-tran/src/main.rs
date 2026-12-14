@@ -1,7 +1,4 @@
-mod cache;
 mod converter;
-mod plateau_api;
-mod s3;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -11,11 +8,9 @@ use std::thread;
 
 use anyhow::{Result, anyhow};
 use clap::Parser;
+use plateau_common::{CitySummary, FeatureType, PlateauCache, PlateauClient, S3Config, S3Uploader};
 
-use crate::cache::PlateauCache;
 use crate::converter::{AttrKind, CityCodes, CompactPolicy, TranSidWriter};
-use crate::plateau_api::{CitySummary, PlateauClient};
-use crate::s3::{S3Config, S3Uploader};
 
 #[derive(Debug, Parser)]
 #[command(about = "PLATEAU API から最新の交通データを取得し、属性ごとの .sid ファイルを生成する")]
@@ -110,12 +105,12 @@ fn spawn_prefetcher(
     let handle = thread::Builder::new()
         .name("gml-prefetch".into())
         .spawn(move || {
-            let client = PlateauClient::new();
-            let cache = PlateauCache::new(cache_dir, refresh_cache);
+            let client = PlateauClient::default();
+            let cache = PlateauCache::new(cache_dir, refresh_cache, FeatureType::Tran);
             let mut sent_files = 0usize;
 
             for summary in &cities {
-                let catalog = match cache.city_tran_catalog(&client, &summary.city_code) {
+                let catalog = match cache.city_catalog(&client, &summary.city_code) {
                     Ok(Some(c)) => c,
                     Ok(None) => continue,
                     Err(err) => {
@@ -148,7 +143,7 @@ fn spawn_prefetcher(
                         city_file_count: total,
                         is_city_start: idx == 0,
                         is_city_end: idx + 1 == total,
-                        file_name: spec.file_name(),
+                        file_name: spec.file_name(FeatureType::Tran),
                         gml_path,
                     };
                     if tx.send(Ok(item)).is_err() {
@@ -187,10 +182,10 @@ fn main() -> Result<()> {
         })
         .transpose()?;
 
-    let client = PlateauClient::new();
-    let cache = PlateauCache::new(cli.cache_dir.clone(), cli.refresh_cache);
+    let client = PlateauClient::default();
+    let cache = PlateauCache::new(cli.cache_dir.clone(), cli.refresh_cache, FeatureType::Tran);
 
-    let mut cities = cache.tran_cities(&client)?;
+    let mut cities = cache.cities(&client)?;
     if !cli.pref.is_empty() {
         let prefs: HashSet<&str> = cli.pref.iter().map(String::as_str).collect();
         cities.retain(|c| prefs.contains(c.pref_code.as_str()));

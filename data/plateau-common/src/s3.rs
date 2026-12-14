@@ -134,16 +134,16 @@ mod tests {
     /// S3プレフィックスの有無やスラッシュを正規化してキーを生成する
     #[test]
     fn object_key_normalizes_prefix_slashes() {
-        assert_eq!(S3Uploader::object_key(None, "class.sid"), "class.sid");
-        assert_eq!(S3Uploader::object_key(Some(""), "class.sid"), "class.sid");
-        assert_eq!(S3Uploader::object_key(Some("/"), "class.sid"), "class.sid");
+        assert_eq!(S3Uploader::object_key(None, "usage.sid"), "usage.sid");
+        assert_eq!(S3Uploader::object_key(Some(""), "usage.sid"), "usage.sid");
+        assert_eq!(S3Uploader::object_key(Some("/"), "usage.sid"), "usage.sid");
         assert_eq!(
-            S3Uploader::object_key(Some("plateau/tran"), "class.sid"),
-            "plateau/tran/class.sid"
+            S3Uploader::object_key(Some("plateau/bldg"), "usage.sid"),
+            "plateau/bldg/usage.sid"
         );
         assert_eq!(
-            S3Uploader::object_key(Some("/plateau/tran/"), "class.sid"),
-            "plateau/tran/class.sid"
+            S3Uploader::object_key(Some("/plateau/bldg/"), "usage.sid"),
+            "plateau/bldg/usage.sid"
         );
     }
 }
