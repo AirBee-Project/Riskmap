@@ -6,11 +6,13 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use clap::Parser;
 use plateau_common::{
-    CitySummary, FeatureType, GmlCacheEvictor, PlateauCache, PlateauClient, S3Uploader,
+    CitySummary, FeatureType, GmlCacheEvictor, PlateauCache, PlateauClient, ProgressTracker,
+    S3Uploader,
 };
+use spatial_id::ZoomLevel;
 
 use crate::converter::{AttrKind, CityCodes, CompactPolicy, TranSidWriter};
 
@@ -51,9 +53,11 @@ struct Cli {
 }
 
 struct PrefetchedGml {
+    city_index: usize,
     city: Arc<CityCodes>,
     city_name: String,
     year: u32,
+    file_index: usize,
     city_file_count: usize,
     is_city_start: bool,
     is_city_end: bool,
@@ -79,7 +83,7 @@ fn spawn_prefetcher(
             let cache = PlateauCache::new(cache_dir, refresh_cache, FeatureType::Tran);
             let mut sent_files = 0usize;
 
-            for summary in &cities {
+            for (city_idx, summary) in cities.iter().enumerate() {
                 let catalog = match cache.city_catalog(&client, &summary.city_code) {
                     Ok(Some(c)) => c,
                     Ok(None) => continue,
@@ -107,9 +111,11 @@ fn spawn_prefetcher(
                         };
                     sent_files += 1;
                     let item = PrefetchedGml {
+                        city_index: city_idx + 1,
                         city: Arc::clone(&city),
                         city_name: catalog.city_name.clone(),
                         year: catalog.year,
+                        file_index: idx + 1,
                         city_file_count: total,
                         is_city_start: idx == 0,
                         is_city_end: idx + 1 == total,
@@ -139,7 +145,15 @@ fn main() -> Result<()> {
             .collect()
     };
 
+    ZoomLevel::new(cli.zoom).map_err(|e| anyhow!("無効なズームレベルです ({}): {e}", cli.zoom))?;
+
     let s3_uploader = S3Uploader::from_env()?;
+    if let Some(uploader) = &s3_uploader {
+        println!("S3 接続と書き込み権限を検証しています...");
+        uploader.verify()?;
+        println!("S3 の事前検証に成功しました");
+    }
+
     let client = PlateauClient::default();
     let cache = PlateauCache::new(cli.cache_dir.clone(), cli.refresh_cache, FeatureType::Tran);
 
@@ -148,10 +162,14 @@ fn main() -> Result<()> {
         let codes: HashSet<&str> = cli.city.iter().map(String::as_str).collect();
         cities.retain(|c| codes.contains(c.city_code.as_str()));
     }
+    if cities.is_empty() {
+        bail!("対象の自治体が見つかりません（--city の指定を確認してください）");
+    }
 
+    let total_cities = cities.len();
     println!(
         "対象自治体: {} 件 / ズーム: {} / 属性数: {}",
-        cities.len(),
+        total_cities,
         cli.zoom,
         attrs.len()
     );
@@ -164,6 +182,7 @@ fn main() -> Result<()> {
     let (rx, prefetcher) =
         spawn_prefetcher(cities, cli.cache_dir, cli.refresh_cache, cli.max_files);
 
+    let mut progress = ProgressTracker::new(total_cities);
     let mut evictor = GmlCacheEvictor::new(Some(cli.cache_max_mb.saturating_mul(1024 * 1024)));
     let mut processed_files = 0usize;
     let mut processed_features = 0usize;
@@ -172,8 +191,13 @@ fn main() -> Result<()> {
         let item = item?;
         if item.is_city_start {
             println!(
-                "[{}] {} ({}年, {} ファイル)",
-                item.city.code, item.city_name, item.year, item.city_file_count
+                "[{}/{}][{}] {} ({}年, {} ファイル)",
+                item.city_index,
+                total_cities,
+                item.city.code,
+                item.city_name,
+                item.year,
+                item.city_file_count
             );
         }
 
@@ -182,12 +206,18 @@ fn main() -> Result<()> {
         processed_files += 1;
         processed_features += count;
         println!(
-            "  - {}: {} 件 (累計 {} ファイル / {} 件)",
-            item.file_name, count, processed_files, processed_features
+            "  - [{}/{}] {}: {} 件 (累計 {} ファイル / {} 件)",
+            item.file_index,
+            item.city_file_count,
+            item.file_name,
+            count,
+            processed_files,
+            processed_features
         );
 
         if item.is_city_end {
             writer.checkpoint()?;
+            println!("{}", progress.on_city_completed());
         }
     }
 

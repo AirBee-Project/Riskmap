@@ -1,11 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use object_store::ObjectStore;
 use object_store::aws::AmazonS3Builder;
 use object_store::buffered::BufWriter;
 use object_store::path::Path as ObjectPath;
+use object_store::{ObjectStore, PutPayload};
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::runtime::Builder;
@@ -55,6 +56,37 @@ impl S3Uploader {
             store: Arc::new(store),
             prefix,
         }))
+    }
+
+    /// 変換開始前に S3 への接続・認証・書き込み・削除権限を実通信で検証する。
+    pub fn verify(&self) -> Result<()> {
+        let rt = Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .context("S3 検証用ランタイムの起動に失敗しました")?;
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let probe_name = format!(".probe-{}-{nanos}", std::process::id());
+        let key = Self::object_key(self.prefix.as_deref(), &probe_name);
+        let path = ObjectPath::from(key.as_str());
+
+        rt.block_on(async {
+            self.store
+                .put(&path, PutPayload::from_static(b"probe"))
+                .await
+                .with_context(|| {
+                    format!("S3 の事前書き込み検証に失敗しました (key={key})")
+                })?;
+            self.store
+                .delete(&path)
+                .await
+                .with_context(|| {
+                    format!("S3 の事前検証オブジェクト削除に失敗しました (key={key})")
+                })?;
+            Ok(())
+        })
     }
 
     pub fn upload_files(&self, files: &[(PathBuf, String)]) -> Result<()> {
