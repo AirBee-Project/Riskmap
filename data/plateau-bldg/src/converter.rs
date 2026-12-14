@@ -317,7 +317,7 @@ impl AttributeStore {
 struct WorkerHandle {
     kind: AttrKind,
     tx: SyncSender<WorkerCommand>,
-    join: JoinHandle<Result<()>>,
+    join: Option<JoinHandle<Result<()>>>,
 }
 
 impl WorkerHandle {
@@ -326,12 +326,28 @@ impl WorkerHandle {
 
     fn spawn(kind: AttrKind, output_dir: PathBuf, compact_policy: CompactPolicy) -> Result<Self> {
         let (tx, rx) = mpsc::sync_channel::<WorkerCommand>(Self::QUEUE_BOUND);
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<()>>(1);
         let join = thread::Builder::new()
             .name(format!("sid-{}", kind.file_name()))
             .spawn(move || -> Result<()> {
-                let rt = Runtime::new().context("compio ランタイムの起動に失敗しました")?;
+                let rt = match Runtime::new().context("compio ランタイムの起動に失敗しました") {
+                    Ok(rt) => rt,
+                    Err(err) => {
+                        let _ = ready_tx.send(Err(err));
+                        return Ok(());
+                    }
+                };
                 rt.block_on(async move {
-                    let mut store = AttributeStore::open(kind, &output_dir).await?;
+                    let mut store = match AttributeStore::open(kind, &output_dir).await {
+                        Ok(store) => {
+                            let _ = ready_tx.send(Ok(()));
+                            store
+                        }
+                        Err(err) => {
+                            let _ = ready_tx.send(Err(err));
+                            return Ok(());
+                        }
+                    };
                     let mut last_compacted_bytes = store.file_size();
                     while let Ok(cmd) = rx.recv() {
                         match cmd {
@@ -364,7 +380,36 @@ impl WorkerHandle {
                 })
             })
             .with_context(|| format!("ワーカーの起動に失敗しました: {}", kind.file_name()))?;
-        Ok(Self { kind, tx, join })
+        ready_rx
+            .recv()
+            .map_err(|_| anyhow!("ワーカーの初期化中に異常終了しました: {}", kind.file_name()))??;
+        Ok(Self {
+            kind,
+            tx,
+            join: Some(join),
+        })
+    }
+
+    fn send(&mut self, cmd: WorkerCommand) -> Result<()> {
+        if self.tx.send(cmd).is_ok() {
+            return Ok(());
+        }
+        if let Some(join) = self.join.take() {
+            match join.join() {
+                Ok(Err(err)) => return Err(err),
+                Err(_) => return Err(anyhow!("ワーカーがパニックしました: {}", self.kind.file_name())),
+                Ok(Ok(())) => {}
+            }
+        }
+        Err(anyhow!("ワーカーが終了しました: {}", self.kind.file_name()))
+    }
+
+    fn join(mut self) -> Result<()> {
+        let Some(join) = self.join.take() else {
+            return Ok(());
+        };
+        join.join()
+            .map_err(|_| anyhow!("ワーカーがパニックしました: {}", self.kind.file_name()))?
     }
 }
 
@@ -397,7 +442,7 @@ impl BldgSidWriter {
         Ok(Self { zoom, workers })
     }
 
-    pub fn ingest_gml_file(&self, path: &Path, max_buildings: Option<usize>) -> Result<usize> {
+    pub fn ingest_gml_file(&mut self, path: &Path, max_buildings: Option<usize>) -> Result<usize> {
         let file = File::open(path)
             .with_context(|| format!("GML ファイルを開けませんでした: {}", path.display()))?;
         let bldg_file = BldgFile::from_reader(BufReader::new(file))
@@ -406,7 +451,7 @@ impl BldgSidWriter {
     }
 
     pub fn ingest_buildings(
-        &self,
+        &mut self,
         buildings: &[Building],
         max_buildings: Option<usize>,
     ) -> Result<usize> {
@@ -433,22 +478,16 @@ impl BldgSidWriter {
 
         if !batch.is_empty() {
             let shared = Arc::new(batch);
-            for worker in &self.workers {
-                worker
-                    .tx
-                    .send(WorkerCommand::Insert(Arc::clone(&shared)))
-                    .map_err(|_| anyhow!("ワーカーが終了しました: {}", worker.kind.file_name()))?;
+            for worker in &mut self.workers {
+                worker.send(WorkerCommand::Insert(Arc::clone(&shared)))?;
             }
         }
         Ok(limit)
     }
 
-    pub fn checkpoint(&self) -> Result<()> {
-        for worker in &self.workers {
-            worker
-                .tx
-                .send(WorkerCommand::Checkpoint)
-                .map_err(|_| anyhow!("ワーカーが終了しました: {}", worker.kind.file_name()))?;
+    pub fn checkpoint(&mut self) -> Result<()> {
+        for worker in &mut self.workers {
+            worker.send(WorkerCommand::Checkpoint)?;
         }
         Ok(())
     }
@@ -459,27 +498,11 @@ impl BldgSidWriter {
         }
         let mut first_err = None;
         for worker in self.workers {
-            match worker.join.join() {
-                Ok(Ok(())) => {}
-                Ok(Err(err)) => {
-                    if first_err.is_none() {
-                        first_err = Some(err);
-                    }
-                }
-                Err(_) => {
-                    if first_err.is_none() {
-                        first_err = Some(anyhow!(
-                            "ワーカーがパニックしました: {}",
-                            worker.kind.file_name()
-                        ));
-                    }
-                }
+            if let Err(err) = worker.join() {
+                first_err.get_or_insert(err);
             }
         }
-        if let Some(err) = first_err {
-            return Err(err);
-        }
-        Ok(())
+        first_err.map_or(Ok(()), Err)
     }
 }
 
@@ -564,7 +587,7 @@ mod tests {
             min_bytes: 64 * 1024 * 1024,
             growth_ratio: 2.0,
         };
-        let writer = BldgSidWriter::open(&dir, 22, &attrs, policy).unwrap();
+        let mut writer = BldgSidWriter::open(&dir, 22, &attrs, policy).unwrap();
         let count = writer.ingest_buildings(&bldg_file.buildings, None).unwrap();
         assert_eq!(count, 1);
         writer.checkpoint().unwrap();

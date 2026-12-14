@@ -167,7 +167,7 @@ enum WorkerCommand {
 struct WorkerHandle {
     kind: AttrKind,
     tx: SyncSender<WorkerCommand>,
-    join: JoinHandle<Result<()>>,
+    join: Option<JoinHandle<Result<()>>>,
 }
 
 impl WorkerHandle {
@@ -181,25 +181,50 @@ impl WorkerHandle {
         pick: fn(&ExtractedAttrs) -> Option<V>,
     ) -> Result<Self> {
         let (tx, rx) = mpsc::sync_channel::<WorkerCommand>(Self::QUEUE_BOUND);
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<()>>(1);
         let join = thread::Builder::new()
             .name(format!("sid-{}", kind.file_name()))
             .spawn(move || -> Result<()> {
-                let rt = Runtime::new().context("compio ランタイムの起動に失敗しました")?;
-                rt.block_on(Self::run(rx, path, compact_policy, pick))
+                let rt = match Runtime::new().context("compio ランタイムの起動に失敗しました") {
+                    Ok(rt) => rt,
+                    Err(err) => {
+                        let _ = ready_tx.send(Err(err));
+                        return Ok(());
+                    }
+                };
+                rt.block_on(Self::run(rx, ready_tx, path, compact_policy, pick))
             })
             .with_context(|| format!("ワーカーの起動に失敗しました: {}", kind.file_name()))?;
-        Ok(Self { kind, tx, join })
+        ready_rx
+            .recv()
+            .map_err(|_| anyhow!("ワーカーの初期化中に異常終了しました: {}", kind.file_name()))??;
+        Ok(Self {
+            kind,
+            tx,
+            join: Some(join),
+        })
     }
 
     async fn run<V: DiskValue>(
         rx: Receiver<WorkerCommand>,
+        ready_tx: SyncSender<Result<()>>,
         path: PathBuf,
         compact_policy: CompactPolicy,
         pick: fn(&ExtractedAttrs) -> Option<V>,
     ) -> Result<()> {
-        let mut map = SpatialIdMap::<V>::open(&path)
+        let mut map = match SpatialIdMap::<V>::open(&path)
             .await
-            .with_context(|| format!(".sid ファイルを開けませんでした: {}", path.display()))?;
+            .with_context(|| format!(".sid ファイルを開けませんでした: {}", path.display()))
+        {
+            Ok(map) => {
+                let _ = ready_tx.send(Ok(()));
+                map
+            }
+            Err(err) => {
+                let _ = ready_tx.send(Err(err));
+                return Ok(());
+            }
+        };
         let mut last_compacted_bytes = map.file_size();
         while let Ok(cmd) = rx.recv() {
             match cmd {
@@ -229,6 +254,28 @@ impl WorkerHandle {
         map.close().await?;
         Ok(())
     }
+
+    fn send(&mut self, cmd: WorkerCommand) -> Result<()> {
+        if self.tx.send(cmd).is_ok() {
+            return Ok(());
+        }
+        if let Some(join) = self.join.take() {
+            match join.join() {
+                Ok(Err(err)) => return Err(err),
+                Err(_) => return Err(anyhow!("ワーカーがパニックしました: {}", self.kind.file_name())),
+                Ok(Ok(())) => {}
+            }
+        }
+        Err(anyhow!("ワーカーが終了しました: {}", self.kind.file_name()))
+    }
+
+    fn join(mut self) -> Result<()> {
+        let Some(join) = self.join.take() else {
+            return Ok(());
+        };
+        join.join()
+            .map_err(|_| anyhow!("ワーカーがパニックしました: {}", self.kind.file_name()))?
+    }
 }
 
 pub struct TranSidWriter {
@@ -257,7 +304,7 @@ impl TranSidWriter {
     }
 
     pub fn ingest_gml_file(
-        &self,
+        &mut self,
         path: &Path,
         city: &Arc<CityCodes>,
         max_features: Option<usize>,
@@ -270,7 +317,7 @@ impl TranSidWriter {
     }
 
     pub fn ingest_features(
-        &self,
+        &mut self,
         features: &[Transportation],
         city: &Arc<CityCodes>,
         max_features: Option<usize>,
@@ -305,22 +352,16 @@ impl TranSidWriter {
 
         if !batch.is_empty() {
             let shared = Arc::new(batch);
-            for worker in &self.workers {
-                worker
-                    .tx
-                    .send(WorkerCommand::Insert(Arc::clone(&shared)))
-                    .map_err(|_| anyhow!("ワーカーが終了しました: {}", worker.kind.file_name()))?;
+            for worker in &mut self.workers {
+                worker.send(WorkerCommand::Insert(Arc::clone(&shared)))?;
             }
         }
         Ok(limit)
     }
 
-    pub fn checkpoint(&self) -> Result<()> {
-        for worker in &self.workers {
-            worker
-                .tx
-                .send(WorkerCommand::Checkpoint)
-                .map_err(|_| anyhow!("ワーカーが終了しました: {}", worker.kind.file_name()))?;
+    pub fn checkpoint(&mut self) -> Result<()> {
+        for worker in &mut self.workers {
+            worker.send(WorkerCommand::Checkpoint)?;
         }
         Ok(())
     }
@@ -331,13 +372,7 @@ impl TranSidWriter {
         }
         let mut first_err = None;
         for worker in self.workers {
-            let result = worker.join.join().unwrap_or_else(|_| {
-                Err(anyhow!(
-                    "ワーカーがパニックしました: {}",
-                    worker.kind.file_name()
-                ))
-            });
-            if let Err(err) = result {
+            if let Err(err) = worker.join() {
                 first_err.get_or_insert(err);
             }
         }
@@ -405,7 +440,7 @@ mod tests {
             min_bytes: 64 * 1024 * 1024,
             growth_ratio: 2.0,
         };
-        let writer = TranSidWriter::open(&dir, 22, &attrs, policy).unwrap();
+        let mut writer = TranSidWriter::open(&dir, 22, &attrs, policy).unwrap();
         let count = writer
             .ingest_features(&tran_file.transportations, &city, None)
             .unwrap();

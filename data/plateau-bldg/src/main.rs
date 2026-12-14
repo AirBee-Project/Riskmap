@@ -155,7 +155,7 @@ fn main() -> Result<()> {
         min_bytes: 64 * 1024 * 1024,
         growth_ratio: 2.0,
     };
-    let writer = BldgSidWriter::open(&cli.output_dir, cli.zoom, &attrs, compact_policy)?;
+    let mut writer = BldgSidWriter::open(&cli.output_dir, cli.zoom, &attrs, compact_policy)?;
     let (rx, prefetcher) =
         spawn_prefetcher(cities, cli.cache_dir, cli.refresh_cache, cli.max_files);
 

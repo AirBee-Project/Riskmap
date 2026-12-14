@@ -43,7 +43,7 @@ variable "aws_secret_access_key" {
 
 variable "cache_max_mb" {
   type    = number
-  default = 0
+  default = 30
 }
 
 variable "extra_args" {
@@ -92,7 +92,7 @@ job "plateau-bldg" {
         AWS_REGION            = var.s3_region
         AWS_ACCESS_KEY_ID     = var.aws_access_key_id
         AWS_SECRET_ACCESS_KEY = var.aws_secret_access_key
-        CACHE_MAX_MB          = tostring(var.cache_max_mb)
+        CACHE_MAX_MB          = "${var.cache_max_mb}"
         EXTRA_ARGS            = var.extra_args
       }
 
