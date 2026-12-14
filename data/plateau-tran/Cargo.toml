@@ -1,0 +1,12 @@
+[package]
+name = "plateau-tran"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+compio = { version = "0.19", features = ["runtime"] }
+plateau-common = { path = "../plateau-common" }
+rayon = "1"
+spatial-id = { git = "https://github.com/AirBee-Project/spatial-id", features = ["disk", "rayon"] }

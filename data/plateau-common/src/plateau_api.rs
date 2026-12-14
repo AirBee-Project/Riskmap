@@ -5,6 +5,22 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use ureq::Agent;
 
+/// PLATEAU API の地物型（`types` パラメータとカタログのキー）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeatureType {
+    Bldg,
+    Tran,
+}
+
+impl FeatureType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bldg => "bldg",
+            Self::Tran => "tran",
+        }
+    }
+}
+
 pub struct PlateauClient {
     agent: Agent,
 }
@@ -20,7 +36,7 @@ pub struct CitySummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CityBldgCatalog {
+pub struct CityCatalog {
     pub city_code: String,
     pub city_name: String,
     pub year: u32,
@@ -36,13 +52,13 @@ pub struct GmlFileSpec {
 }
 
 impl GmlFileSpec {
-    pub fn file_name(&self) -> String {
+    pub fn file_name(&self, feature: FeatureType) -> String {
         self.url
             .rsplit('/')
             .next()
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned)
-            .unwrap_or_else(|| format!("{}_bldg.gml", self.code))
+            .unwrap_or_else(|| format!("{}_{}.gml", self.code, feature.as_str()))
     }
 }
 
@@ -65,20 +81,13 @@ struct CityGmlEntry {
     #[serde(rename = "cityName")]
     city_name: String,
     year: u32,
+    // 要求していない地物型のキーは形が異なりうるため、対象の型だけを後から読む
     #[serde(default)]
-    files: CityGmlFiles,
+    files: serde_json::Map<String, serde_json::Value>,
 }
 
-#[derive(Default, Deserialize)]
-struct CityGmlFiles {
-    #[serde(default)]
-    bldg: Vec<GmlFileSpec>,
-}
-
-impl PlateauClient {
-    const BASE_URL: &str = "https://api.plateauview.mlit.go.jp";
-
-    pub fn new() -> Self {
+impl Default for PlateauClient {
+    fn default() -> Self {
         let config = Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(300)))
             .build();
@@ -86,8 +95,12 @@ impl PlateauClient {
             agent: config.into(),
         }
     }
+}
 
-    pub fn fetch_bldg_cities(&self) -> Result<Vec<CitySummary>> {
+impl PlateauClient {
+    const BASE_URL: &str = "https://api.plateauview.mlit.go.jp";
+
+    pub fn fetch_cities(&self, feature: FeatureType) -> Result<Vec<CitySummary>> {
         let url = format!("{}/datacatalog/plateau-datasets", Self::BASE_URL);
         let resp: DatasetsResponse = self
             .agent
@@ -101,14 +114,19 @@ impl PlateauClient {
         Ok(resp
             .latest_citygml
             .into_iter()
-            .filter(|c| c.feature_types.iter().any(|t| t == "bldg"))
+            .filter(|c| c.feature_types.iter().any(|t| t == feature.as_str()))
             .collect())
     }
 
-    pub fn fetch_city_bldg_catalog(&self, city_code: &str) -> Result<Option<CityBldgCatalog>> {
+    pub fn fetch_city_catalog(
+        &self,
+        city_code: &str,
+        feature: FeatureType,
+    ) -> Result<Option<CityCatalog>> {
         let url = format!(
-            "{}/datacatalog/citygml/{city_code}?types=bldg",
-            Self::BASE_URL
+            "{}/datacatalog/citygml/{city_code}?types={}",
+            Self::BASE_URL,
+            feature.as_str()
         );
         let resp: CityGmlResponse = self
             .agent
@@ -119,12 +137,21 @@ impl PlateauClient {
             .read_json()
             .with_context(|| format!("citygml/{city_code} の JSON パースに失敗しました"))?;
 
-        let latest = resp.cities.into_iter().max_by_key(|c| c.year);
-        Ok(latest.map(|c| CityBldgCatalog {
-            city_code: c.city_code,
-            city_name: c.city_name,
-            year: c.year,
-            files: c.files.bldg,
+        let Some(mut latest) = resp.cities.into_iter().max_by_key(|c| c.year) else {
+            return Ok(None);
+        };
+        let files = latest
+            .files
+            .remove(feature.as_str())
+            .map(serde_json::from_value)
+            .transpose()
+            .with_context(|| format!("citygml/{city_code} のファイル一覧のパースに失敗しました"))?
+            .unwrap_or_default();
+        Ok(Some(CityCatalog {
+            city_code: latest.city_code,
+            city_name: latest.city_name,
+            year: latest.year,
+            files,
         }))
     }
 

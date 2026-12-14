@@ -6,45 +6,47 @@ use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::plateau_api::{CityBldgCatalog, CitySummary, GmlFileSpec, PlateauClient};
+use crate::plateau_api::{CityCatalog, CitySummary, FeatureType, GmlFileSpec, PlateauClient};
 
 pub struct PlateauCache {
     root: PathBuf,
     refresh_api: bool,
+    feature: FeatureType,
 }
 
 impl PlateauCache {
-    pub fn new(root: PathBuf, refresh_api: bool) -> Self {
-        Self { root, refresh_api }
+    pub fn new(root: PathBuf, refresh_api: bool, feature: FeatureType) -> Self {
+        Self {
+            root,
+            refresh_api,
+            feature,
+        }
     }
 
-    pub fn bldg_cities(&self, client: &PlateauClient) -> Result<Vec<CitySummary>> {
+    pub fn cities(&self, client: &PlateauClient) -> Result<Vec<CitySummary>> {
         let path = self.root.join("datasets.json");
         if !self.refresh_api
             && let Some(cached) = Self::read_json(&path)?
         {
             return Ok(cached);
         }
-        let cities = client.fetch_bldg_cities()?;
+        let cities = client.fetch_cities(self.feature)?;
         Self::write_json_atomic(&path, &cities)?;
         Ok(cities)
     }
 
-    pub fn city_bldg_catalog(
+    pub fn city_catalog(
         &self,
         client: &PlateauClient,
         city_code: &str,
-    ) -> Result<Option<CityBldgCatalog>> {
-        let path = self
-            .root
-            .join("cities")
-            .join(format!("{city_code}.json"));
+    ) -> Result<Option<CityCatalog>> {
+        let path = self.root.join("cities").join(format!("{city_code}.json"));
         if !self.refresh_api
             && let Some(cached) = Self::read_json(&path)?
         {
             return Ok(cached);
         }
-        let catalog = client.fetch_city_bldg_catalog(city_code)?;
+        let catalog = client.fetch_city_catalog(city_code, self.feature)?;
         Self::write_json_atomic(&path, &catalog)?;
         Ok(catalog)
     }
@@ -61,21 +63,26 @@ impl PlateauCache {
             .join("gml")
             .join(city_code)
             .join(year.to_string())
-            .join(spec.file_name());
+            .join(spec.file_name(self.feature));
 
         if Self::is_valid_cached_file(&path)? {
             return Ok(path);
         }
 
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("キャッシュディレクトリの作成に失敗しました: {}", parent.display()))?;
+            fs::create_dir_all(parent).with_context(|| {
+                format!(
+                    "キャッシュディレクトリの作成に失敗しました: {}",
+                    parent.display()
+                )
+            })?;
         }
 
         let tmp_path = Self::tmp_path(&path);
         let download_result = (|| -> Result<u64> {
-            let file = File::create(&tmp_path)
-                .with_context(|| format!("一時ファイルの作成に失敗しました: {}", tmp_path.display()))?;
+            let file = File::create(&tmp_path).with_context(|| {
+                format!("一時ファイルの作成に失敗しました: {}", tmp_path.display())
+            })?;
             let mut writer = BufWriter::new(file);
             let written = client.download_to_writer(&spec.url, &mut writer)?;
             Ok(written)
@@ -113,22 +120,30 @@ impl PlateauCache {
         }
         let content = fs::read_to_string(path)
             .with_context(|| format!("キャッシュの読み込みに失敗しました: {}", path.display()))?;
-        let parsed = serde_json::from_str(&content)
-            .with_context(|| format!("キャッシュの JSON パースに失敗しました: {}", path.display()))?;
+        let parsed = serde_json::from_str(&content).with_context(|| {
+            format!("キャッシュの JSON パースに失敗しました: {}", path.display())
+        })?;
         Ok(Some(parsed))
     }
 
     fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("キャッシュディレクトリの作成に失敗しました: {}", parent.display()))?;
+            fs::create_dir_all(parent).with_context(|| {
+                format!(
+                    "キャッシュディレクトリの作成に失敗しました: {}",
+                    parent.display()
+                )
+            })?;
         }
         let tmp_path = Self::tmp_path(path);
         let bytes = serde_json::to_vec(value).context("JSON のシリアライズに失敗しました")?;
         if let Err(err) = fs::write(&tmp_path, bytes) {
             let _ = fs::remove_file(&tmp_path);
             return Err(err).with_context(|| {
-                format!("一時キャッシュの書き込みに失敗しました: {}", tmp_path.display())
+                format!(
+                    "一時キャッシュの書き込みに失敗しました: {}",
+                    tmp_path.display()
+                )
             });
         }
         fs::rename(&tmp_path, path)
@@ -150,10 +165,7 @@ mod tests {
     /// 空でないファイルのみ有効なキャッシュと判定する
     #[test]
     fn valid_cached_file_requires_non_empty_file() {
-        let dir = std::env::temp_dir().join(format!(
-            "plateau-bldg-cache-test-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("plateau-cache-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -172,10 +184,7 @@ mod tests {
     /// JSONキャッシュの原子的書き込みと読み込みが一致する
     #[test]
     fn json_cache_roundtrip() {
-        let dir = std::env::temp_dir().join(format!(
-            "plateau-bldg-json-test-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("plateau-json-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("nested").join("cities.json");
 

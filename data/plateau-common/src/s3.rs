@@ -2,10 +2,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use object_store::ObjectStore;
 use object_store::aws::AmazonS3Builder;
 use object_store::buffered::BufWriter;
 use object_store::path::Path as ObjectPath;
-use object_store::ObjectStore;
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::runtime::Builder;
@@ -117,7 +117,9 @@ impl S3Uploader {
     }
 
     fn object_key(prefix: Option<&str>, file_name: &str) -> String {
-        let trimmed = prefix.map(|p| p.trim_matches('/')).filter(|p| !p.is_empty());
+        let trimmed = prefix
+            .map(|p| p.trim_matches('/'))
+            .filter(|p| !p.is_empty());
         match trimmed {
             Some(prefix) => format!("{prefix}/{file_name}"),
             None => file_name.to_owned(),

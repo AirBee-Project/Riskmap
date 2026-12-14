@@ -1421,13 +1421,33 @@ dependencies = [
  "anyhow",
  "clap",
  "compio",
- "object_store",
+ "plateau-common",
  "rayon",
+ "spatial-id",
+]
+
+[[package]]
+name = "plateau-common"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "object_store",
  "serde",
  "serde_json",
- "spatial-id",
  "tokio",
  "ureq",
+]
+
+[[package]]
+name = "plateau-tran"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "compio",
+ "plateau-common",
+ "rayon",
+ "spatial-id",
 ]
 
 [[package]]
