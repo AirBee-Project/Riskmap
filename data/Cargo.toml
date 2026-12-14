@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "gsi-dem",
     "plateau-bldg",
     "plateau-common",
     "plateau-tran",
