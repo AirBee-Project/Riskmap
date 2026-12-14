@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
+use std::time::Instant;
 
 use anyhow::{Result, anyhow, bail};
 use clap::Parser;
@@ -54,7 +55,6 @@ struct Cli {
 struct PrefetchedGml {
     city_index: usize,
     city_code: String,
-    city_name: String,
     year: u32,
     file_index: usize,
     city_file_count: usize,
@@ -108,7 +108,6 @@ fn spawn_prefetcher(
                     let item = PrefetchedGml {
                         city_index: city_idx + 1,
                         city_code: catalog.city_code.clone(),
-                        city_name: catalog.city_name.clone(),
                         year: catalog.year,
                         file_index: idx + 1,
                         city_file_count: total,
@@ -144,9 +143,9 @@ fn main() -> Result<()> {
 
     let s3_uploader = S3Uploader::from_env()?;
     if let Some(uploader) = &s3_uploader {
-        println!("S3 接続と書き込み権限を検証しています...");
+        println!("[{}] verifying S3 connection and write permissions...", ProgressTracker::timestamp());
         uploader.verify()?;
-        println!("S3 の事前検証に成功しました");
+        println!("[{}] S3 verification succeeded", ProgressTracker::timestamp());
     }
 
     let client = PlateauClient::default();
@@ -163,7 +162,8 @@ fn main() -> Result<()> {
 
     let total_cities = cities.len();
     println!(
-        "対象自治体: {} 件 / ズーム: {} / 属性数: {}",
+        "[{}] target: {} cities | zoom={} | attributes={}",
+        ProgressTracker::timestamp(),
         total_cities,
         cli.zoom,
         attrs.len()
@@ -186,28 +186,32 @@ fn main() -> Result<()> {
         let item = item?;
         if item.is_city_start {
             println!(
-                "[{}/{}][{}] {} ({}年, {} ファイル)",
+                "[{}] [{}/{}] city={} year={} files={}",
+                ProgressTracker::timestamp(),
                 item.city_index,
                 total_cities,
                 item.city_code,
-                item.city_name,
                 item.year,
                 item.city_file_count
             );
         }
 
+        let step_started = Instant::now();
         let count = writer.ingest_gml_file(&item.gml_path, None)?;
         evictor.on_processed(item.gml_path);
         processed_files += 1;
         processed_buildings += count;
         println!(
-            "  - [{}/{}] {}: {} 棟 (累計 {} ファイル / {} 棟)",
+            "[{}]   - [{}/{}] {}: {} buildings ({} | total {} files / {} buildings | elapsed {})",
+            ProgressTracker::timestamp(),
             item.file_index,
             item.city_file_count,
             item.file_name,
             count,
+            ProgressTracker::format_step_duration(step_started.elapsed()),
             processed_files,
-            processed_buildings
+            processed_buildings,
+            progress.elapsed_str(),
         );
 
         if item.is_city_end {
@@ -221,10 +225,12 @@ fn main() -> Result<()> {
         .map_err(|_| anyhow!("先読みスレッドがパニックしました"))?;
     writer.finish()?;
     println!(
-        "完了: {} ファイル / {} 棟を {} へ出力しました",
+        "[{}] done: {} files / {} buildings -> {} (elapsed {})",
+        ProgressTracker::timestamp(),
         processed_files,
         processed_buildings,
-        cli.output_dir.display()
+        cli.output_dir.display(),
+        progress.elapsed_str(),
     );
 
     if let Some(uploader) = s3_uploader {
@@ -235,9 +241,13 @@ fn main() -> Result<()> {
                 (cli.output_dir.join(&name), name)
             })
             .collect();
-        println!("S3 へ {} ファイルをアップロードします...", files.len());
+        println!(
+            "[{}] uploading {} files to S3...",
+            ProgressTracker::timestamp(),
+            files.len()
+        );
         uploader.upload_files(&files)?;
-        println!("S3 アップロードが完了しました");
+        println!("[{}] S3 upload completed", ProgressTracker::timestamp());
     }
     Ok(())
 }

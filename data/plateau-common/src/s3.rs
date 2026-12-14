@@ -111,7 +111,7 @@ impl S3Uploader {
                 let key = Self::object_key(self.prefix.as_deref(), file_name);
                 join_set.spawn(async move {
                     Self::upload_one(store, &local_path, &key).await?;
-                    println!("  - S3 アップロード完了: {key}");
+                    println!("  - uploaded to S3: {key}");
                     Ok::<(), anyhow::Error>(())
                 });
             }

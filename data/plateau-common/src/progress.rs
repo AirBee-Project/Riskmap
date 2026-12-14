@@ -1,30 +1,66 @@
 use std::time::{Duration, Instant};
 
+use chrono::{DateTime, Local, TimeDelta};
+
 pub struct ProgressTracker {
-    total_cities: usize,
-    completed_cities: usize,
+    total: usize,
+    completed: usize,
+    unit: &'static str,
     started_at: Instant,
 }
 
 impl ProgressTracker {
     pub fn new(total_cities: usize) -> Self {
+        Self::with_unit(total_cities, "cities")
+    }
+
+    pub fn with_unit(total: usize, unit: &'static str) -> Self {
         Self {
-            total_cities,
-            completed_cities: 0,
+            total,
+            completed: 0,
+            unit,
             started_at: Instant::now(),
         }
     }
 
+    pub fn timestamp() -> String {
+        Local::now().format("%Y-%m-%d %H:%M:%S %:z").to_string()
+    }
+
+    pub fn elapsed_str(&self) -> String {
+        Self::format_duration(self.started_at.elapsed())
+    }
+
+    pub fn format_step_duration(d: Duration) -> String {
+        if d.as_secs() < 10 {
+            format!("{:.1}s", d.as_secs_f64())
+        } else {
+            Self::format_duration(d)
+        }
+    }
+
     pub fn on_city_completed(&mut self) -> String {
-        self.completed_cities += 1;
+        self.advance(1)
+    }
+
+    pub fn advance(&mut self, count: usize) -> String {
+        self.completed = self.completed.saturating_add(count);
         Self::format_line(
-            self.completed_cities,
-            self.total_cities,
+            Local::now(),
+            self.completed,
+            self.total,
+            self.unit,
             self.started_at.elapsed(),
         )
     }
 
-    fn format_line(completed: usize, total: usize, elapsed: Duration) -> String {
+    fn format_line(
+        now: DateTime<Local>,
+        completed: usize,
+        total: usize,
+        unit: &str,
+        elapsed: Duration,
+    ) -> String {
         let pct = if total == 0 {
             100.0
         } else {
@@ -36,10 +72,13 @@ impl ProgressTracker {
         } else {
             elapsed.mul_f64(remaining as f64 / completed as f64)
         };
+        let eta_at = now + TimeDelta::seconds(eta.as_secs() as i64);
         format!(
-            "  => 進捗 {completed}/{total} 自治体 ({pct:.1}%) | 経過 {} | 残り推定 {}",
+            "[{}] progress {completed}/{total} {unit} ({pct:.1}%) | elapsed {} | eta {} (finish {})",
+            now.format("%Y-%m-%d %H:%M:%S %:z"),
             Self::format_duration(elapsed),
             Self::format_duration(eta),
+            eta_at.format("%H:%M:%S %:z"),
         )
     }
 
@@ -62,19 +101,20 @@ impl ProgressTracker {
 mod tests {
     use super::*;
 
-    /// 進捗率と経過時間および残り推定時間が正しく整形される
+    /// 進捗行に現在時刻・経過時間・残り推定・完了予定時刻が含まれる
     #[test]
-    fn formats_progress_and_eta() {
-        let line = ProgressTracker::format_line(10, 100, Duration::from_secs(600));
-        assert_eq!(
-            line,
-            "  => 進捗 10/100 自治体 (10.0%) | 経過 10m00s | 残り推定 1h30m"
-        );
+    fn formats_progress_with_timestamps_and_eta() {
+        let now = Local::now();
+        let line = ProgressTracker::format_line(now, 10, 100, "cities", Duration::from_secs(600));
+        let expected_eta = (now + TimeDelta::seconds(5400))
+            .format("%H:%M:%S %:z")
+            .to_string();
+        assert!(line.contains("progress 10/100 cities (10.0%)"));
+        assert!(line.contains("elapsed 10m00s"));
+        assert!(line.contains("eta 1h30m"));
+        assert!(line.contains(&format!("finish {expected_eta}")));
 
-        let done = ProgressTracker::format_line(100, 100, Duration::from_secs(45));
-        assert_eq!(
-            done,
-            "  => 進捗 100/100 自治体 (100.0%) | 経過 45s | 残り推定 0s"
-        );
+        let done = ProgressTracker::format_line(now, 100, 100, "cities", Duration::from_secs(45));
+        assert!(done.contains("progress 100/100 cities (100.0%) | elapsed 45s | eta 0s"));
     }
 }
