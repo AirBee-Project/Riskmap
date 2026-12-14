@@ -1,0 +1,16 @@
+[package]
+name = "plateau-bldg"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+compio = { version = "0.19", features = ["runtime"] }
+object_store = { version = "0.12", features = ["aws"] }
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+spatial-id = { git = "https://github.com/AirBee-Project/spatial-id", features = ["disk", "rayon"] }
+tokio = { version = "1", features = ["rt-multi-thread", "fs", "io-util"] }
+ureq = { version = "3", features = ["json"] }
