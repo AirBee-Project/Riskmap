@@ -43,7 +43,7 @@ variable "aws_secret_access_key" {
 
 variable "cache_max_mb" {
   type    = number
-  default = 30
+  default = 30720
 }
 
 variable "extra_args" {
