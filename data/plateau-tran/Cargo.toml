@@ -10,3 +10,6 @@ compio = { version = "0.19", features = ["runtime", "polling"] }
 plateau-common = { path = "../plateau-common" }
 rayon = "1"
 spatial-id = { git = "https://github.com/AirBee-Project/spatial-id", features = ["disk", "rayon"] }
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
