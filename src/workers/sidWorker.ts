@@ -101,9 +101,7 @@ class TileEvaluator {
    * グラフを出力ノードからさかのぼって Query に組み立てる。
    * つながっていないノードは評価せず、出力に届く経路がなければ `undefined` を返す。
    */
-  private async compile(
-    graph: SidGraph,
-  ): Promise<SidQuery | undefined> {
+  private async compile(graph: SidGraph): Promise<SidQuery | undefined> {
     const data = new Map(graph.nodes.map((node) => [node.id, node.data]));
     const inputs = new Map<string, string[]>();
     for (const edge of graph.edges) {
@@ -134,7 +132,7 @@ class TileEvaluator {
     build: (
       id: string,
       path: ReadonlySet<string>,
-    ) => Promise<SidQuery | undefined>
+    ) => Promise<SidQuery | undefined>,
   ): Promise<SidQuery | undefined> {
     // 環があると組み立てが終わらないので、通ってきたノードに戻ったら切る
     if (path.has(id)) return undefined;

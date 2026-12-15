@@ -38,9 +38,7 @@ export default function MapContainer() {
       >
         <MapGL mapStyle="https://basemaps.cartocdn.com/gl/positron-gl-style/style.json" />
       </DeckGL>
-      <div className={styles.zoom}>
-        ズーム {zoom.toFixed(1)}
-      </div>
+      <div className={styles.zoom}>ズーム {zoom.toFixed(1)}</div>
     </>
   );
 }
