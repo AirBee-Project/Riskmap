@@ -140,7 +140,7 @@ fn main() -> Result<()> {
     let mut progress = ProgressTracker::with_unit(total_tiles, "tiles");
 
     let fetch_pool = ThreadPoolBuilder::new()
-        .num_threads(8)
+        .num_threads(4)
         .build()
         .context("ダウンロードスレッドプールの起動に失敗しました")?;
 

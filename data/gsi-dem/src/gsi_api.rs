@@ -1,6 +1,7 @@
 use std::f64::consts::PI;
 use std::io::Cursor;
 use std::str::FromStr;
+use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -149,9 +150,11 @@ impl Default for GsiClient {
 
 impl GsiClient {
     const BASE_URL: &str = "https://cyberjapandata.gsi.go.jp/xyz";
-    const DISCOVER_START_ZOOM: u8 = 8;
+    const DISCOVER_ZOOM: u8 = 8;
     const BASE_TILE_ZOOM: u8 = 14;
-    const DISCOVER_CONCURRENCY: usize = 8;
+    const DISCOVER_CONCURRENCY: usize = 4;
+    const MAX_RETRIES: usize = 6;
+    const BASE_BACKOFF_MS: u64 = 500;
 
     fn tile_url(layer: DemLayer, tile: TileCoord) -> String {
         format!(
@@ -164,84 +167,117 @@ impl GsiClient {
         )
     }
 
-    pub fn tile_exists(&self, layer: DemLayer, tile: TileCoord) -> Result<bool> {
-        let url = Self::tile_url(layer, tile);
-        let resp = self
-            .agent
-            .head(&url)
-            .call()
-            .with_context(|| format!("HEAD {url} に失敗しました"))?;
-        match resp.status().as_u16() {
-            200 => Ok(true),
-            404 => Ok(false),
-            code => bail!("HEAD {url} が予期しないステータス {code} を返しました"),
-        }
-    }
-
     pub fn fetch_tile_png(&self, layer: DemLayer, tile: TileCoord) -> Result<Option<Vec<u8>>> {
         let url = Self::tile_url(layer, tile);
-        let mut resp = self
-            .agent
-            .get(&url)
-            .call()
-            .with_context(|| format!("GET {url} に失敗しました"))?;
-        match resp.status().as_u16() {
-            200 => {
-                let bytes = resp
-                    .body_mut()
-                    .read_to_vec()
-                    .with_context(|| format!("レスポンスの読み込みに失敗しました: {url}"))?;
-                Ok(Some(bytes))
+        let mut last_err = None;
+
+        for attempt in 0..=Self::MAX_RETRIES {
+            match self.agent.get(&url).call() {
+                Ok(mut resp) => match resp.status().as_u16() {
+                    200 => match resp.body_mut().read_to_vec() {
+                        Ok(bytes) => return Ok(Some(bytes)),
+                        Err(err) => {
+                            last_err = Some(anyhow!("GET {url} body read failed: {err}"));
+                        }
+                    },
+                    404 => return Ok(None),
+                    code @ (429 | 500..=599) => {
+                        last_err = Some(anyhow!("GET {url} returned retryable status {code}"));
+                    }
+                    code => bail!("GET {url} returned unexpected status {code}"),
+                },
+                Err(err) => {
+                    last_err = Some(anyhow!("GET {url} failed: {err}"));
+                }
             }
-            404 => Ok(None),
-            code => bail!("GET {url} が予期しないステータス {code} を返しました"),
+
+            if attempt < Self::MAX_RETRIES {
+                let jitter_ms = ((tile.x as u64 ^ tile.y as u64) % 250) + 50;
+                let delay = Duration::from_millis(
+                    (Self::BASE_BACKOFF_MS << attempt.min(5)) + jitter_ms,
+                );
+                thread::sleep(delay);
+            }
         }
+
+        Err(last_err.unwrap_or_else(|| anyhow!("GET {url} failed after retries")))
     }
 
-    /// `dem_png` を z=8 から z=14 へ四分木探索し、bbox 内の実在する陸地タイルを列挙する。
+    /// `dem_png` の z=8 タイル画像から有効標高ピクセルがある領域を抽出し、z=14 陸地タイルを列挙する。
+    /// 大量の HEAD リクエストを避けるため、z=8 の PNG 数十枚だけを取得して計算する。
     pub fn discover_land_tiles(&self, bbox: BBox) -> Result<Vec<TileCoord>> {
         let pool = ThreadPoolBuilder::new()
             .num_threads(Self::DISCOVER_CONCURRENCY)
             .build()
             .context("タイル探索スレッドプールの起動に失敗しました")?;
 
-        let (x_min, x_max, y_min, y_max) = bbox.tile_range(Self::DISCOVER_START_ZOOM);
-        let mut frontier: Vec<TileCoord> = Vec::new();
+        let (x_min, x_max, y_min, y_max) = bbox.tile_range(Self::DISCOVER_ZOOM);
+        let mut overview_tiles = Vec::new();
         for x in x_min..=x_max {
             for y in y_min..=y_max {
-                frontier.push(TileCoord {
-                    z: Self::DISCOVER_START_ZOOM,
+                overview_tiles.push(TileCoord {
+                    z: Self::DISCOVER_ZOOM,
                     x,
                     y,
                 });
             }
         }
 
-        for z in Self::DISCOVER_START_ZOOM..=Self::BASE_TILE_ZOOM {
-            let existing: Vec<TileCoord> = pool.install(|| {
-                frontier
-                    .par_iter()
-                    .map(|&tile| {
-                        let exists = self.tile_exists(DemLayer::Dem10b, tile)?;
-                        Ok(exists.then_some(tile))
-                    })
-                    .collect::<Result<Vec<_>>>()
-            })?
-            .into_iter()
-            .flatten()
-            .collect();
+        let tiles_nested: Vec<Vec<TileCoord>> = pool.install(|| {
+            overview_tiles
+                .par_iter()
+                .map(|&tile| {
+                    let Some(bytes) = self.fetch_tile_png(DemLayer::Dem10b, tile)? else {
+                        return Ok(Vec::new());
+                    };
+                    extract_land_tiles_from_overview(&bytes, tile, Self::BASE_TILE_ZOOM, bbox)
+                })
+                .collect::<Result<Vec<_>>>()
+        })?;
 
-            if z == Self::BASE_TILE_ZOOM {
-                return Ok(existing);
-            }
-            frontier = existing
-                .into_iter()
-                .flat_map(|t| t.children())
-                .filter(|&c| bbox.intersects_tile(c))
-                .collect();
-        }
-        Ok(Vec::new())
+        let mut result: Vec<TileCoord> = tiles_nested.into_iter().flatten().collect();
+        result.sort_unstable_by_key(|t| (t.x, t.y));
+        Ok(result)
     }
+}
+
+fn extract_land_tiles_from_overview(
+    bytes: &[u8],
+    overview: TileCoord,
+    target_zoom: u8,
+    bbox: BBox,
+) -> Result<Vec<TileCoord>> {
+    let (width, height, altitudes) = decode_elevation_grid(bytes)?;
+    let zoom_diff = target_zoom.saturating_sub(overview.z);
+    let cells = 1usize << zoom_diff;
+    let step_x = (width / cells).max(1);
+    let step_y = (height / cells).max(1);
+    let base_x = overview.x * (cells as u32);
+    let base_y = overview.y * (cells as u32);
+
+    let mut tiles = Vec::new();
+    for cy in 0..cells {
+        for cx in 0..cells {
+            let y_start = cy * step_y;
+            let x_start = cx * step_x;
+            let has_land = (y_start..(y_start + step_y).min(height)).any(|py| {
+                let row = py * width;
+                (x_start..(x_start + step_x).min(width)).any(|px| altitudes[row + px].is_some())
+            });
+            if !has_land {
+                continue;
+            }
+            let candidate = TileCoord {
+                z: target_zoom,
+                x: base_x + cx as u32,
+                y: base_y + cy as u32,
+            };
+            if bbox.intersects_tile(candidate) {
+                tiles.push(candidate);
+            }
+        }
+    }
+    Ok(tiles)
 }
 
 /// 国土地理院の標高 PNG（256x256）をデコードし、`spatial-id` の `Dem` へ変換する。
