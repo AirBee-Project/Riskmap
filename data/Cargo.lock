@@ -1726,6 +1726,7 @@ dependencies = [
  "anyhow",
  "clap",
  "compio",
+ "libc",
  "plateau-common",
  "rayon",
  "spatial-id",

@@ -1,8 +1,8 @@
 use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use anyhow::{Context, Result, anyhow};
@@ -246,7 +246,22 @@ impl AttributeStore {
         Ok(())
     }
 
+    /// ほかの属性の compact が終わるのを待ってから compact し、解放したメモリを OS に返す。
+    ///
+    /// compact は生きているページをすべてメモリに展開するため、属性ごとのワーカーが同時に走ると
+    /// その分が足し合わさって OOM になる。
+    #[allow(
+        clippy::await_holding_lock,
+        reason = "ワーカーごとに専用スレッドの単一ランタイムなので、待つ間スレッドを止めてよい"
+    )]
     async fn compact(&mut self) -> Result<()> {
+        let _gate = COMPACT_GATE.lock().unwrap_or_else(PoisonError::into_inner);
+        let result = self.compact_unguarded().await;
+        release_freed_memory();
+        result
+    }
+
+    async fn compact_unguarded(&mut self) -> Result<()> {
         match self {
             Self::Class(m) => m.compact().await?,
             Self::Usage(m) => m.compact().await?,
@@ -263,54 +278,34 @@ impl AttributeStore {
         Ok(())
     }
 
-    async fn finish(self) -> Result<()> {
+    async fn finish(mut self) -> Result<()> {
+        self.compact().await?;
         match self {
-            Self::Class(mut m) => {
-                m.compact().await?;
-                m.close().await?;
-            }
-            Self::Usage(mut m) => {
-                m.compact().await?;
-                m.close().await?;
-            }
-            Self::RoofType(mut m) => {
-                m.compact().await?;
-                m.close().await?;
-            }
-            Self::StructureType(mut m) => {
-                m.compact().await?;
-                m.close().await?;
-            }
-            Self::FireproofStructureType(mut m) => {
-                m.compact().await?;
-                m.close().await?;
-            }
-            Self::UrbanPlanType(mut m) => {
-                m.compact().await?;
-                m.close().await?;
-            }
-            Self::AreaClassificationType(mut m) => {
-                m.compact().await?;
-                m.close().await?;
-            }
-            Self::LandUseType(mut m) => {
-                m.compact().await?;
-                m.close().await?;
-            }
-            Self::Lod1HeightType(mut m) => {
-                m.compact().await?;
-                m.close().await?;
-            }
-            Self::CityCode(mut m) => {
-                m.compact().await?;
-                m.close().await?;
-            }
-            Self::PrefectureCode(mut m) => {
-                m.compact().await?;
-                m.close().await?;
-            }
+            Self::Class(m) => m.close().await?,
+            Self::Usage(m) => m.close().await?,
+            Self::RoofType(m) => m.close().await?,
+            Self::StructureType(m) => m.close().await?,
+            Self::FireproofStructureType(m) => m.close().await?,
+            Self::UrbanPlanType(m) => m.close().await?,
+            Self::AreaClassificationType(m) => m.close().await?,
+            Self::LandUseType(m) => m.close().await?,
+            Self::Lod1HeightType(m) => m.close().await?,
+            Self::CityCode(m) => m.close().await?,
+            Self::PrefectureCode(m) => m.close().await?,
         }
         Ok(())
+    }
+}
+
+/// 同時に compact できるのは全属性で1つだけ。
+static COMPACT_GATE: Mutex<()> = Mutex::new(());
+
+/// 解放したメモリを OS に返す。glibc は解放した領域を手元に残すので、呼ばないとプロセスのメモリが減らない。
+fn release_freed_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim は使われていない領域を返すだけで、確保済みの領域には触れない
+    unsafe {
+        libc::malloc_trim(0);
     }
 }
 
