@@ -30,7 +30,7 @@
     },
   },
   "packages": {
-    "@airbee-project/spatial-id": ["@airbee-project/spatial-id@github:AirBee-Project/spatial-id#3ca84c6", {}, "AirBee-Project-spatial-id-3ca84c6", "sha512-IC7RM1u/oOEYPSNvGjS0hJGTcbitjOqJnH5H1nIIuQqOma3mP7eGtRGm1/3raSwBnzX/qMyhpuNMCL4aUayt3g=="],
+    "@airbee-project/spatial-id": ["@airbee-project/spatial-id@github:AirBee-Project/spatial-id#1eb2052", {}, "AirBee-Project-spatial-id-1eb2052", "sha512-bWiwV8/f4DSI8FW6VlKV/5TFBtjxiNPJ2NaZrvKkdF8Z2PQWJqVee6PhoUBx79SEInW5xoAtUWdeJDtDXhyOVQ=="],
 
     "@babel/code-frame": ["@babel/code-frame@7.27.1", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.27.1", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-cjQ7ZlQ0Mv3b47hABuTevyTuYN4i+loJKGeV9flcCgIK37cCXRh+L1bd3iBHlynerhQ7BhCkn2BPbQUL+rGqFg=="],
 
