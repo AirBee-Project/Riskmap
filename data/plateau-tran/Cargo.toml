@@ -7,7 +7,7 @@ version.workspace = true
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 compio = { version = "0.19", features = ["runtime", "polling"] }
-plateau-common = { path = "../plateau-common" }
+common = { path = "../common" }
 rayon = "1"
 spatial-id = { git = "https://github.com/AirBee-Project/spatial-id", features = ["disk", "rayon"] }
 

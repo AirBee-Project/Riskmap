@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use object_store::aws::AmazonS3Builder;
@@ -11,6 +12,8 @@ use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::runtime::Builder;
 use tokio::task::JoinSet;
+
+use crate::runlog::{self, Progress, Unit};
 
 pub struct S3Uploader {
     store: Arc<dyn ObjectStore>,
@@ -76,53 +79,81 @@ impl S3Uploader {
             self.store
                 .put(&path, PutPayload::from_static(b"probe"))
                 .await
-                .with_context(|| {
-                    format!("S3 の事前書き込み検証に失敗しました (key={key})")
-                })?;
-            self.store
-                .delete(&path)
-                .await
-                .with_context(|| {
-                    format!("S3 の事前検証オブジェクト削除に失敗しました (key={key})")
-                })?;
+                .with_context(|| format!("S3 の事前書き込み検証に失敗しました (key={key})"))?;
+            self.store.delete(&path).await.with_context(|| {
+                format!("S3 の事前検証オブジェクト削除に失敗しました (key={key})")
+            })?;
             Ok(())
         })
     }
 
+    /// ファイルを並行してアップロードする。進み具合はバイト数で `progress` 行に出す。
     pub fn upload_files(&self, files: &[(PathBuf, String)]) -> Result<()> {
         let rt = Builder::new_multi_thread()
             .enable_all()
             .build()
             .context("S3 アップロード用ランタイムの起動に失敗しました")?;
 
+        let sizes: Vec<u64> = files
+            .iter()
+            .map(|(path, _)| std::fs::metadata(path).map_or(0, |m| m.len()))
+            .collect();
+        let mut progress = Progress::new(Unit::Bytes, sizes.iter().sum());
+        let sent = Arc::new(AtomicU64::new(0));
+
         rt.block_on(async {
             let mut join_set = JoinSet::new();
-            for (local_path, file_name) in files {
-                while join_set.len() >= Self::MAX_CONCURRENCY {
-                    join_set
-                        .join_next()
-                        .await
-                        .transpose()
-                        .context("アップロードタスクがパニックしました")?
-                        .transpose()?;
+            let mut pending = files.iter().zip(&sizes);
+            let mut reported = 0u64;
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
+            loop {
+                while join_set.len() < Self::MAX_CONCURRENCY {
+                    let Some(((local_path, file_name), &size)) = pending.next() else {
+                        break;
+                    };
+                    let store = Arc::clone(&self.store);
+                    let sent = Arc::clone(&sent);
+                    let local_path = local_path.clone();
+                    let key = Self::object_key(self.prefix.as_deref(), file_name);
+                    join_set.spawn(async move {
+                        let started = Instant::now();
+                        Self::upload_one(store, &local_path, &key, &sent).await?;
+                        Ok::<_, anyhow::Error>((key, size, started.elapsed()))
+                    });
                 }
-                let store = Arc::clone(&self.store);
-                let local_path = local_path.clone();
-                let key = Self::object_key(self.prefix.as_deref(), file_name);
-                join_set.spawn(async move {
-                    Self::upload_one(store, &local_path, &key).await?;
-                    println!("  - uploaded to S3: {key}");
-                    Ok::<(), anyhow::Error>(())
-                });
-            }
-            while let Some(res) = join_set.join_next().await {
-                res.context("アップロードタスクがパニックしました")??;
+                if join_set.is_empty() {
+                    break;
+                }
+                tokio::select! {
+                    res = join_set.join_next() => {
+                        if let Some(res) = res {
+                            let (key, size, took) =
+                                res.context("アップロードタスクがパニックしました")??;
+                            runlog::item("upload")
+                                .kv("key", key)
+                                .bytes("size", size)
+                                .took(took)
+                                .emit();
+                        }
+                    }
+                    _ = tick.tick() => {}
+                }
+                let now = sent.load(Ordering::Relaxed);
+                if let Some(line) = progress.advance(now.saturating_sub(reported)) {
+                    line.emit();
+                }
+                reported = now;
             }
             Ok(())
         })
     }
 
-    async fn upload_one(store: Arc<dyn ObjectStore>, local_path: &Path, key: &str) -> Result<()> {
+    async fn upload_one(
+        store: Arc<dyn ObjectStore>,
+        local_path: &Path,
+        key: &str,
+        sent: &AtomicU64,
+    ) -> Result<()> {
         let object_path = ObjectPath::from(key);
         let mut file = File::open(local_path).await.with_context(|| {
             format!(
@@ -144,6 +175,7 @@ impl S3Uploader {
                 .write_all(&buf[..n])
                 .await
                 .with_context(|| format!("S3 への書き込みに失敗しました: {key}"))?;
+            sent.fetch_add(n as u64, Ordering::Relaxed);
         }
         writer
             .shutdown()

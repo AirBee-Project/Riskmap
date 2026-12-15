@@ -2,9 +2,12 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::str::FromStr;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use common::runlog::{self, Progress, Unit};
 use flate2::read::GzDecoder;
 
 use crate::cell::{Cell, Layer, Radio};
@@ -29,6 +32,10 @@ impl CellSource {
     pub fn fetch(&self, token: &str) -> Result<PathBuf> {
         let path = self.cache_dir.join(Self::FILE_NAME);
         if path.exists() && !self.refresh {
+            runlog::item("cache_hit")
+                .kv("file", path.display())
+                .bytes("size", fs::metadata(&path).map_or(0, |m| m.len()))
+                .emit();
             return Ok(path);
         }
         fs::create_dir_all(&self.cache_dir).with_context(|| {
@@ -44,6 +51,11 @@ impl CellSource {
             .query("file", Self::FILE_NAME)
             .call()
             .map_err(|e| anyhow::anyhow!("OpenCelliD からの取得に失敗しました: {e}"))?;
+        let length = response
+            .headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok());
         let mut reader = response.into_body().into_reader();
 
         // 失敗を伝える本文が成功の応答で返ってもそのまま保存しないよう、gzip の先頭かどうかで確かめる
@@ -60,10 +72,62 @@ impl CellSource {
         let mut file = File::create(&partial)
             .with_context(|| format!("ファイルを作成できません: {}", partial.display()))?;
         file.write_all(&head)?;
-        io::copy(&mut reader, &mut file).context("ダウンロード中に通信が切れました")?;
+        let started = Instant::now();
+        // 長さが分からないときは、受け取った量だけを数える
+        let mut progress = length.map(|len| Progress::new(Unit::Bytes, len));
+        if let Some(p) = progress.as_mut() {
+            p.advance(head.len() as u64);
+        }
+        let mut received = head.len() as u64;
+        let mut last_report = Instant::now();
+        let mut buf = vec![0u8; 1024 * 1024];
+        loop {
+            let n = reader
+                .read(&mut buf)
+                .context("ダウンロード中に通信が切れました")?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n])?;
+            received += n as u64;
+            match progress.as_mut() {
+                Some(p) => {
+                    if let Some(line) = p.advance(n as u64) {
+                        line.emit();
+                    }
+                }
+                None if last_report.elapsed() >= Duration::from_secs(30) => {
+                    last_report = Instant::now();
+                    runlog::item("download")
+                        .bytes("received", received)
+                        .kv("elapsed", runlog::fmt_duration(started.elapsed()))
+                        .emit();
+                }
+                None => {}
+            }
+        }
         file.sync_all()?;
         fs::rename(&partial, &path)?;
+        runlog::item("downloaded")
+            .kv("file", path.display())
+            .bytes("size", received)
+            .took(started.elapsed())
+            .emit();
         Ok(path)
+    }
+}
+
+/// 読んだバイト数を数える Read
+struct CountingReader<R> {
+    inner: R,
+    count: Rc<std::cell::Cell<u64>>,
+}
+
+impl<R: Read> Read for CountingReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.count.set(self.count.get() + n as u64);
+        Ok(n)
     }
 }
 
@@ -153,16 +217,49 @@ pub struct CellTable {
 impl CellTable {
     const JAPAN_MCC: [u16; 2] = [440, 441];
 
+    /// gzip の CSV を読む。進み具合は読んだ圧縮前のバイト数で `progress` 行に出す。
     pub fn read_gz(path: &Path, filter: &CellFilter) -> Result<Self> {
         let file = File::open(path)
             .with_context(|| format!("ファイルを開けません: {}", path.display()))?;
-        Self::read(BufReader::new(GzDecoder::new(file)), filter)
-            .with_context(|| format!("CSV の読み込みに失敗しました: {}", path.display()))
+        let total = file.metadata().map_or(0, |m| m.len());
+        let consumed = Rc::new(std::cell::Cell::new(0u64));
+        let counting = CountingReader {
+            inner: file,
+            count: Rc::clone(&consumed),
+        };
+        let mut progress = Progress::new(Unit::Bytes, total);
+        let mut reported = 0u64;
+        let table = Self::read_with(BufReader::new(GzDecoder::new(counting)), filter, |rows| {
+            let now = consumed.get();
+            if let Some(line) = progress.advance(now - reported) {
+                line.kv("rows", rows).emit();
+            }
+            reported = now;
+        })
+        .with_context(|| format!("CSV の読み込みに失敗しました: {}", path.display()))?;
+        if let Some(line) = progress.advance(total.saturating_sub(reported)) {
+            line.emit();
+        }
+        Ok(table)
     }
 
+    #[cfg(test)]
     pub fn read(reader: impl BufRead, filter: &CellFilter) -> Result<Self> {
+        Self::read_with(reader, filter, |_| {})
+    }
+
+    /// `tick` は一定の行数ごとに、それまでに読んだ行数で呼ばれる
+    fn read_with(
+        reader: impl BufRead,
+        filter: &CellFilter,
+        mut tick: impl FnMut(usize),
+    ) -> Result<Self> {
+        const TICK_ROWS: usize = 100_000;
         let mut table = Self::default();
-        for line in reader.lines() {
+        for (row, line) in reader.lines().enumerate() {
+            if row % TICK_ROWS == 0 {
+                tick(row);
+            }
             let Some(cell) = Cell::parse(&line?) else {
                 continue;
             };

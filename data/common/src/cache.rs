@@ -2,12 +2,14 @@ use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::plateau_api::{CityCatalog, CitySummary, FeatureType, GmlFileSpec, PlateauClient};
+use crate::runlog;
 
 pub struct PlateauCache {
     root: PathBuf,
@@ -80,6 +82,7 @@ impl PlateauCache {
         }
 
         let tmp_path = Self::tmp_path(&path);
+        let started = Instant::now();
         let download_result = (|| -> Result<u64> {
             let file = File::create(&tmp_path).with_context(|| {
                 format!("一時ファイルの作成に失敗しました: {}", tmp_path.display())
@@ -98,6 +101,12 @@ impl PlateauCache {
                 fs::rename(&tmp_path, &path).with_context(|| {
                     format!("キャッシュの確定に失敗しました: {}", path.display())
                 })?;
+                runlog::item("download")
+                    .kv("city", city_code)
+                    .kv("file", spec.file_name(self.feature))
+                    .bytes("size", written)
+                    .took(started.elapsed())
+                    .emit();
                 Ok(path)
             }
             Err(err) => {

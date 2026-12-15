@@ -1,11 +1,11 @@
 [workspace]
 resolver = "3"
 members = [
+    "common",
     "drone-airspace",
     "gsi-dem",
     "opencellid",
     "plateau-bldg",
-    "plateau-common",
     "plateau-tran",
     "sample-sid",
 ]

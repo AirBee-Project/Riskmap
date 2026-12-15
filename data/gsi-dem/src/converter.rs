@@ -2,14 +2,26 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
+use common::runlog;
 use compio::runtime::Runtime;
 use rayon::prelude::*;
 use spatial_id::RangeId;
+use spatial_id::collection::DiskValue;
 use spatial_id::collection::disk::SpatialIdMap;
 use spatial_id::geometry::CoverRangeIds;
 use spatial_id::geometry::format::Dem;
+
+/// compact して、かかった時間とサイズをログに書く
+async fn compact_logged<V: DiskValue>(map: &mut SpatialIdMap<V>, label: &str) -> Result<()> {
+    let before = map.file_size();
+    let started = Instant::now();
+    map.compact().await?;
+    runlog::compacted(label, before, map.file_size(), started.elapsed());
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct CompactPolicy {
@@ -56,7 +68,8 @@ impl DemSidWriter {
         let join = thread::Builder::new()
             .name("sid-dem".into())
             .spawn(move || -> Result<()> {
-                let rt = match Runtime::new().context("compio ランタイムの起動に失敗しました") {
+                let rt = match Runtime::new().context("compio ランタイムの起動に失敗しました")
+                {
                     Ok(rt) => rt,
                     Err(err) => {
                         let _ = ready_tx.send(Err(err));
@@ -95,6 +108,7 @@ impl DemSidWriter {
                 return Ok(());
             }
         };
+        let label = runlog::file_label(&path);
         let mut last_compacted_bytes = map.file_size();
         while let Ok(cmd) = rx.recv() {
             match cmd {
@@ -103,13 +117,13 @@ impl DemSidWriter {
                         map.insert(id, ()).await?;
                     }
                     if compact_policy.should_compact(map.file_size(), last_compacted_bytes) {
-                        map.compact().await?;
+                        compact_logged(&mut map, &label).await?;
                         last_compacted_bytes = map.file_size();
                     }
                 }
                 WorkerCommand::Checkpoint => {
                     if compact_policy.should_compact(map.file_size(), last_compacted_bytes) {
-                        map.compact().await?;
+                        compact_logged(&mut map, &label).await?;
                         last_compacted_bytes = map.file_size();
                     } else {
                         map.commit().await?;
@@ -118,7 +132,7 @@ impl DemSidWriter {
                 WorkerCommand::Finish => break,
             }
         }
-        map.compact().await?;
+        compact_logged(&mut map, &label).await?;
         map.close().await?;
         Ok(())
     }
