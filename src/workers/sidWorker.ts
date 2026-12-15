@@ -25,11 +25,6 @@ class TileEvaluator {
   private readonly parallel = enableParallel();
   /** 開くたびにヘッダーを読み直し、取得済みのページも失うので、同じファイルは開いたものを使い回す */
   private readonly maps = new Map<string, Promise<SpatialIdMap<number>>>();
-  /**
-   * 同じ Map を複数のタイルが同時に評価すると、Wasm が借用中の値を奪おうとして panic し、
-   * 以後すべてのタイルが失敗する。そのため評価は1つずつ直列に行う
-   */
-  private queue: Promise<unknown> = Promise.resolve();
   private readonly running = new Map<number, AbortController>();
 
   handle(request: SidWorkerRequest) {
@@ -37,7 +32,8 @@ class TileEvaluator {
       this.running.get(request.id)?.abort();
       return;
     }
-    // await しない。通信を待つあいだに次のタイルの評価を進める
+    // await しない。タイルは同時に評価する。同じ Map を同時に読んでも、
+    // spatial-id が同じページの読み込みを1回にまとめるので、通信は重ならない
     void this.run(request.id, request);
   }
 
@@ -45,14 +41,8 @@ class TileEvaluator {
     const controller = new AbortController();
     this.running.set(id, controller);
     try {
-      const turn = this.queue.then(() =>
-        controller.signal.aborted
-          ? undefined
-          : this.evaluate(request, controller.signal),
-      );
-      this.queue = turn.catch(() => {});
-      const tile = await turn;
-      if (!tile || controller.signal.aborted) return;
+      const tile = await this.evaluate(request, controller.signal);
+      if (controller.signal.aborted) return;
       self.postMessage({ id, tile } satisfies SidWorkerResponse, {
         transfer: VoxelTile.transferables(tile),
       });
