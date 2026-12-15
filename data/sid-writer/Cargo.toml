@@ -1,0 +1,9 @@
+[package]
+name = "sid-writer"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow = "1"
+compio = { version = "0.19", features = ["runtime", "polling"] }
+spatial-id = { git = "https://github.com/AirBee-Project/spatial-id", features = ["disk"] }

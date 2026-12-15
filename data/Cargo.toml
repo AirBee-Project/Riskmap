@@ -1,11 +1,13 @@
 [workspace]
 resolver = "3"
 members = [
+    "drone-airspace",
     "gsi-dem",
     "plateau-bldg",
     "plateau-common",
     "plateau-tran",
     "sample-sid",
+    "sid-writer",
 ]
 
 [workspace.package]
