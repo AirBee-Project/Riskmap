@@ -70,4 +70,32 @@ S3 アップロードは環境変数 `S3_BUCKET` を設定したときだけ有�
 
 ## Nomad での実行
 
-[opencellid.nomad.hcl](./opencellid.nomad.hcl) を使い、GitHub リポジトリから直接ビルド・実行できます。変数は [gsi-dem](../gsi-dem/README.md#nomad-での実行) と同じで、ほかに `opencellid_token` を設定します。
+[opencellid.nomad.hcl](./opencellid.nomad.hcl) を使い、GitHub リポジトリから直接ビルド・実行できます。
+
+Web 画面の「HCL Variable Values」欄（または `-var-file`）には次のように設定します。
+
+```hcl
+datacenters           = ["<データセンター>"]
+s3_endpoint           = "https://s3.example.com"
+aws_access_key_id     = "<キー>"
+aws_secret_access_key = "<シークレット>"
+opencellid_token      = "<トークン>"
+
+# 任意（省略時は .nomad.hcl の既定値）
+# repo_ref   = "main"
+# s3_bucket  = "public"
+# s3_prefix  = "riskmap/opencellid"
+# extra_args = "--stats-only"
+```
+
+CLI から実行する例は次のとおりです。
+
+```sh
+nomad job run \
+  -var='datacenters=["<データセンター>"]' \
+  -var="s3_endpoint=https://s3.example.com" \
+  -var="aws_access_key_id=<キー>" \
+  -var="aws_secret_access_key=<シークレット>" \
+  -var="opencellid_token=<トークン>" \
+  data/opencellid/opencellid.nomad.hcl
+```
