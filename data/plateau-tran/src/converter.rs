@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use anyhow::{Context, Result, anyhow};
@@ -164,6 +164,33 @@ enum WorkerCommand {
     Finish,
 }
 
+/// 同時に compact できるのは全属性で1つだけ。
+static COMPACT_GATE: Mutex<()> = Mutex::new(());
+
+/// ほかの属性の compact が終わるのを待ってから compact し、解放したメモリを OS に返す。
+///
+/// compact は生きているページをすべてメモリに展開するため、属性ごとのワーカーが同時に走ると
+/// その分が足し合わさって OOM になる。
+#[allow(
+    clippy::await_holding_lock,
+    reason = "ワーカーごとに専用スレッドの単一ランタイムなので、待つ間スレッドを止めてよい"
+)]
+async fn compact_exclusive<V: DiskValue>(map: &mut SpatialIdMap<V>) -> Result<()> {
+    let _gate = COMPACT_GATE.lock().unwrap_or_else(PoisonError::into_inner);
+    let result = map.compact().await;
+    release_freed_memory();
+    Ok(result?)
+}
+
+/// 解放したメモリを OS に返す。glibc は解放した領域を手元に残すので、呼ばないとプロセスのメモリが減らない。
+fn release_freed_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim は使われていない領域を返すだけで、確保済みの領域には触れない
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 struct WorkerHandle {
     kind: AttrKind,
     tx: SyncSender<WorkerCommand>,
@@ -235,13 +262,13 @@ impl WorkerHandle {
                         }
                     }
                     if compact_policy.should_compact(map.file_size(), last_compacted_bytes) {
-                        map.compact().await?;
+                        compact_exclusive(&mut map).await?;
                         last_compacted_bytes = map.file_size();
                     }
                 }
                 WorkerCommand::Checkpoint => {
                     if compact_policy.should_compact(map.file_size(), last_compacted_bytes) {
-                        map.compact().await?;
+                        compact_exclusive(&mut map).await?;
                         last_compacted_bytes = map.file_size();
                     } else {
                         map.commit().await?;
@@ -250,7 +277,7 @@ impl WorkerHandle {
                 WorkerCommand::Finish => break,
             }
         }
-        map.compact().await?;
+        compact_exclusive(&mut map).await?;
         map.close().await?;
         Ok(())
     }
