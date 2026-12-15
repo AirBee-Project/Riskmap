@@ -51,4 +51,30 @@ S3 アップロードは環境変数 `S3_BUCKET` を設定したときだけ有�
 
 ## Nomad での実行
 
-[drone-airspace.nomad.hcl](./drone-airspace.nomad.hcl) を使い、GitHub リポジトリから直接ビルド・実行できます。変数の指定方法は [gsi-dem](../gsi-dem/README.md#nomad-での実行) と同じで、`s3_prefix` の既定値は `riskmap/drone-airspace` です。
+[drone-airspace.nomad.hcl](./drone-airspace.nomad.hcl) を使い、GitHub リポジトリから直接ビルド・実行できます。
+
+Web 画面の「HCL Variable Values」欄（または `-var-file`）には次のように設定します。
+
+```hcl
+datacenters           = ["<データセンター>"]
+s3_endpoint           = "https://s3.example.com"
+aws_access_key_id     = "<キー>"
+aws_secret_access_key = "<シークレット>"
+
+# 任意（省略時は .nomad.hcl の既定値）
+# repo_ref   = "main"
+# s3_bucket  = "public"
+# s3_prefix  = "riskmap/drone-airspace"
+# extra_args = "--kind red_zone"
+```
+
+CLI から実行する例は次のとおりです。
+
+```sh
+nomad job run \
+  -var='datacenters=["<データセンター>"]' \
+  -var="s3_endpoint=https://s3.example.com" \
+  -var="aws_access_key_id=<キー>" \
+  -var="aws_secret_access_key=<シークレット>" \
+  data/drone-airspace/drone-airspace.nomad.hcl
+```
