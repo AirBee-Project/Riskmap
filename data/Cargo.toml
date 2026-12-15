@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "gsi-dem",
+    "opencellid",
     "plateau-bldg",
     "plateau-common",
     "plateau-tran",
