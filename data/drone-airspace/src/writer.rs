@@ -1,29 +1,15 @@
-//! 1つの .sid ファイルへ値の型を問わず書き込む、データ変換ツール共通の書き込み処理。
+//! 1つの .sid ファイルへの書き込み処理。
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use compio::runtime::Runtime;
 use spatial_id::RangeId;
 use spatial_id::collection::DiskValue;
 use spatial_id::collection::disk::SpatialIdMap;
-
-/// 空間IDの高さ方向の上限（m）。ズーム `z` の f は `2^(25-z)` m ごとに区切られる。
-const ALT_SPAN_M: f64 = 33_554_432.0;
-
-/// 高さの範囲（m）を、ズーム `z` で重なる f の範囲に直す。
-pub fn f_range(min_altitude: f64, max_altitude: f64, z: u8) -> Result<[i32; 2]> {
-    if !min_altitude.is_finite() || !max_altitude.is_finite() || min_altitude >= max_altitude {
-        bail!("高さの範囲が不正です: {min_altitude} m 〜 {max_altitude} m");
-    }
-    let per_m = (1u64 << z) as f64 / ALT_SPAN_M;
-    let lo = (min_altitude * per_m).floor();
-    let hi = (max_altitude * per_m).ceil() - 1.0;
-    Ok([lo as i32, hi.max(lo) as i32])
-}
 
 /// ファイルがどこまで大きくなったら詰め直すかの基準。
 #[derive(Debug, Clone, Copy)]
@@ -61,7 +47,6 @@ enum WorkerCommand<V> {
 ///
 /// 同じ範囲に後から入れた値が残る。
 pub struct SidWriter<V> {
-    path: PathBuf,
     tx: SyncSender<WorkerCommand<V>>,
     join: Option<JoinHandle<Result<()>>>,
 }
@@ -79,7 +64,6 @@ impl<V: DiskValue + Send + 'static> SidWriter<V> {
         }
         let (tx, rx) = mpsc::sync_channel::<WorkerCommand<V>>(Self::QUEUE_BOUND);
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<()>>(1);
-        let worker_path = path.clone();
         let join = thread::Builder::new()
             .name("sid-writer".into())
             .spawn(move || -> Result<()> {
@@ -91,21 +75,16 @@ impl<V: DiskValue + Send + 'static> SidWriter<V> {
                         return Ok(());
                     }
                 };
-                rt.block_on(Self::run(rx, ready_tx, worker_path, compact_policy))
+                rt.block_on(Self::run(rx, ready_tx, path, compact_policy))
             })
             .context(".sid 書き込みスレッドの起動に失敗しました")?;
         ready_rx
             .recv()
             .map_err(|_| anyhow!(".sid 書き込みスレッドが初期化中に異常終了しました"))??;
         Ok(Self {
-            path,
             tx,
             join: Some(join),
         })
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
     }
 
     async fn run(
@@ -197,19 +176,11 @@ impl<V: DiskValue + Send + 'static> SidWriter<V> {
 mod tests {
     use super::*;
 
-    /// 高さの範囲は、ズーム 25 では 1 m ごとの f になる
-    #[test]
-    fn f_range_at_zoom_25_is_one_meter() {
-        assert_eq!(f_range(0.0, 150.0, 25).unwrap(), [0, 149]);
-        assert_eq!(f_range(-10.0, 1000.0, 25).unwrap(), [-10, 999]);
-        assert_eq!(f_range(0.0, 150.0, 20).unwrap(), [0, 4]);
-        assert!(f_range(10.0, 10.0, 25).is_err());
-    }
-
     /// 重なる範囲に後から入れた値が残り、ファイルから読み戻せる
     #[test]
     fn later_insert_overwrites_overlap() {
-        let dir = std::env::temp_dir().join(format!("sid-writer-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("drone-airspace-writer-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("test.sid");
 

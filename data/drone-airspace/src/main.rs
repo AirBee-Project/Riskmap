@@ -1,5 +1,6 @@
 mod raster;
 mod source;
+mod writer;
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -8,11 +9,11 @@ use anyhow::{Result, anyhow};
 use clap::Parser;
 use plateau_common::{ProgressTracker, S3Uploader};
 use rayon::prelude::*;
-use sid_writer::{CompactPolicy, SidWriter};
 use spatial_id::{RangeId, ZoomLevel};
 
 use crate::raster::cover_rows;
 use crate::source::{AirspaceKind, Zone, read_zones};
+use crate::writer::{CompactPolicy, SidWriter};
 
 #[derive(Debug, Parser)]
 #[command(

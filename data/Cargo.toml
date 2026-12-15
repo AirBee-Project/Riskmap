@@ -7,7 +7,6 @@ members = [
     "plateau-common",
     "plateau-tran",
     "sample-sid",
-    "sid-writer",
 ]
 
 [workspace.package]
