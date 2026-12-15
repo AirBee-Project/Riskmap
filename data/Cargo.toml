@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "drone-airspace",
     "gsi-dem",
+    "opencellid",
     "plateau-bldg",
     "plateau-common",
     "plateau-tran",
