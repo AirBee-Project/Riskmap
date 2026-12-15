@@ -1,15 +1,27 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
+use common::runlog;
 use rayon::prelude::*;
 use spatial_id::RangeId;
+use spatial_id::collection::DiskValue;
 use spatial_id::collection::disk::SpatialIdMap;
 
 use crate::cell::Cell;
 use crate::disk::{Disk, Row};
 use crate::source::CellFilter;
+
+/// compact して、かかった時間とサイズをログに書く
+async fn compact_logged<V: DiskValue>(map: &mut SpatialIdMap<V>, label: &str) -> Result<()> {
+    let before = map.file_size();
+    let started = Instant::now();
+    map.compact().await?;
+    runlog::compacted(label, before, map.file_size(), started.elapsed());
+    Ok(())
+}
 
 /// 1 つの会社・方式のセルを、平均の強さ (dBm) を値とする .sid に書く。
 pub struct LayerWriter {
@@ -57,6 +69,7 @@ impl LayerWriter {
         let mut map = SpatialIdMap::<i16>::open(path)
             .await
             .with_context(|| format!(".sid ファイルを開けませんでした: {}", path.display()))?;
+        let label = runlog::file_label(path);
         let mut compacted_bytes = map.file_size();
         let mut written = 0;
         let mut next = 0;
@@ -94,13 +107,13 @@ impl LayerWriter {
             }
             let size = map.file_size();
             if size >= Self::COMPACT_MIN_BYTES && size >= compacted_bytes.max(1) * 2 {
-                map.compact().await?;
+                compact_logged(&mut map, &label).await?;
                 compacted_bytes = map.file_size();
             } else {
                 map.commit().await?;
             }
         }
-        map.compact().await?;
+        compact_logged(&mut map, &label).await?;
         map.close()
             .await
             .map_err(|e| anyhow!(".sid の書き込みを閉じられませんでした: {e}"))?;

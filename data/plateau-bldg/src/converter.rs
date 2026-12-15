@@ -4,9 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
 use clap::ValueEnum;
+use common::runlog;
 use compio::runtime::Runtime;
 use rayon::prelude::*;
 use spatial_id::RangeId;
@@ -145,7 +147,9 @@ impl AttributeStore {
         Ok(match kind {
             AttrKind::Class => Self::Class(SpatialIdMap::open(&path).await.with_context(ctx)?),
             AttrKind::Usage => Self::Usage(SpatialIdMap::open(&path).await.with_context(ctx)?),
-            AttrKind::RoofType => Self::RoofType(SpatialIdMap::open(&path).await.with_context(ctx)?),
+            AttrKind::RoofType => {
+                Self::RoofType(SpatialIdMap::open(&path).await.with_context(ctx)?)
+            }
             AttrKind::StructureType => {
                 Self::StructureType(SpatialIdMap::open(&path).await.with_context(ctx)?)
             }
@@ -203,9 +207,7 @@ impl AttributeStore {
                 Self::insert_all(map, batch, |a| a.area_classification_type).await
             }
             Self::LandUseType(map) => Self::insert_all(map, batch, |a| a.land_use_type).await,
-            Self::Lod1HeightType(map) => {
-                Self::insert_all(map, batch, |a| a.lod1_height_type).await
-            }
+            Self::Lod1HeightType(map) => Self::insert_all(map, batch, |a| a.lod1_height_type).await,
             Self::CityCode(map) => Self::insert_all(map, batch, |a| a.city_code.clone()).await,
             Self::PrefectureCode(map) => {
                 Self::insert_all(map, batch, |a| a.prefecture_code.clone()).await
@@ -254,11 +256,16 @@ impl AttributeStore {
         clippy::await_holding_lock,
         reason = "ワーカーごとに専用スレッドの単一ランタイムなので、待つ間スレッドを止めてよい"
     )]
-    async fn compact(&mut self) -> Result<()> {
+    async fn compact(&mut self, label: &str) -> Result<()> {
         let _gate = COMPACT_GATE.lock().unwrap_or_else(PoisonError::into_inner);
+        // 待ち時間を含めないよう、ゲートを取ってから測る
+        let before = self.file_size();
+        let started = Instant::now();
         let result = self.compact_unguarded().await;
         release_freed_memory();
-        result
+        result?;
+        runlog::compacted(label, before, self.file_size(), started.elapsed());
+        Ok(())
     }
 
     async fn compact_unguarded(&mut self) -> Result<()> {
@@ -278,8 +285,8 @@ impl AttributeStore {
         Ok(())
     }
 
-    async fn finish(mut self) -> Result<()> {
-        self.compact().await?;
+    async fn finish(mut self, label: &str) -> Result<()> {
+        self.compact(label).await?;
         match self {
             Self::Class(m) => m.close().await?,
             Self::Usage(m) => m.close().await?,
@@ -325,7 +332,8 @@ impl WorkerHandle {
         let join = thread::Builder::new()
             .name(format!("sid-{}", kind.file_name()))
             .spawn(move || -> Result<()> {
-                let rt = match Runtime::new().context("compio ランタイムの起動に失敗しました") {
+                let rt = match Runtime::new().context("compio ランタイムの起動に失敗しました")
+                {
                     Ok(rt) => rt,
                     Err(err) => {
                         let _ = ready_tx.send(Err(err));
@@ -351,7 +359,7 @@ impl WorkerHandle {
                                 if compact_policy
                                     .should_compact(store.file_size(), last_compacted_bytes)
                                 {
-                                    store.compact().await?;
+                                    store.compact(kind.file_name()).await?;
                                     last_compacted_bytes = store.file_size();
                                 }
                             }
@@ -359,19 +367,19 @@ impl WorkerHandle {
                                 if compact_policy
                                     .should_compact(store.file_size(), last_compacted_bytes)
                                 {
-                                    store.compact().await?;
+                                    store.compact(kind.file_name()).await?;
                                     last_compacted_bytes = store.file_size();
                                 } else {
                                     store.commit().await?;
                                 }
                             }
                             WorkerCommand::Finish => {
-                                store.finish().await?;
+                                store.finish(kind.file_name()).await?;
                                 return Ok(());
                             }
                         }
                     }
-                    store.finish().await
+                    store.finish(kind.file_name()).await
                 })
             })
             .with_context(|| format!("ワーカーの起動に失敗しました: {}", kind.file_name()))?;
@@ -392,7 +400,12 @@ impl WorkerHandle {
         if let Some(join) = self.join.take() {
             match join.join() {
                 Ok(Err(err)) => return Err(err),
-                Err(_) => return Err(anyhow!("ワーカーがパニックしました: {}", self.kind.file_name())),
+                Err(_) => {
+                    return Err(anyhow!(
+                        "ワーカーがパニックしました: {}",
+                        self.kind.file_name()
+                    ));
+                }
                 Ok(Ok(())) => {}
             }
         }
@@ -570,10 +583,8 @@ mod tests {
 </core:CityModel>"#
         );
 
-        let dir = std::env::temp_dir().join(format!(
-            "plateau-bldg-sid-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("plateau-bldg-sid-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
 
         let bldg_file: BldgFile = gml.parse().unwrap();

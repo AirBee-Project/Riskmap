@@ -1,6 +1,7 @@
 mod converter;
 
 use std::collections::HashSet;
+use std::fs;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
@@ -8,9 +9,9 @@ use std::time::Instant;
 
 use anyhow::{Result, anyhow, bail};
 use clap::Parser;
-use plateau_common::{
-    CitySummary, FeatureType, GmlCacheEvictor, PlateauCache, PlateauClient, ProgressTracker,
-    S3Uploader,
+use common::runlog::{self, Progress, Unit};
+use common::{
+    CityCatalog, CitySummary, FeatureType, GmlCacheEvictor, PlateauCache, PlateauClient, S3Uploader,
 };
 use spatial_id::ZoomLevel;
 
@@ -55,20 +56,22 @@ struct Cli {
 struct PrefetchedGml {
     city_index: usize,
     city_code: String,
+    city_name: String,
     year: u32,
     file_index: usize,
     city_file_count: usize,
     is_city_start: bool,
     is_city_end: bool,
     file_name: String,
+    /// カタログに載っているファイルサイズ（進み具合の重み）
+    size_hint: u64,
     gml_path: PathBuf,
 }
 
 fn spawn_prefetcher(
-    cities: Vec<CitySummary>,
+    catalogs: Vec<CityCatalog>,
     cache_dir: PathBuf,
     refresh_cache: bool,
-    max_files: Option<usize>,
 ) -> (
     mpsc::Receiver<Result<PrefetchedGml>>,
     thread::JoinHandle<()>,
@@ -80,22 +83,10 @@ fn spawn_prefetcher(
         .spawn(move || {
             let client = PlateauClient::default();
             let cache = PlateauCache::new(cache_dir, refresh_cache, FeatureType::Bldg);
-            let mut sent_files = 0usize;
 
-            for (city_idx, city) in cities.iter().enumerate() {
-                let catalog = match cache.city_catalog(&client, &city.city_code) {
-                    Ok(Some(c)) => c,
-                    Ok(None) => continue,
-                    Err(err) => {
-                        let _ = tx.send(Err(err));
-                        return;
-                    }
-                };
+            for (city_idx, catalog) in catalogs.iter().enumerate() {
                 let total = catalog.files.len();
                 for (idx, spec) in catalog.files.iter().enumerate() {
-                    if max_files.is_some_and(|max| sent_files >= max) {
-                        return;
-                    }
                     let gml_path =
                         match cache.gml_file(&client, &catalog.city_code, catalog.year, spec) {
                             Ok(path) => path,
@@ -104,16 +95,17 @@ fn spawn_prefetcher(
                                 return;
                             }
                         };
-                    sent_files += 1;
                     let item = PrefetchedGml {
                         city_index: city_idx + 1,
                         city_code: catalog.city_code.clone(),
+                        city_name: catalog.city_name.clone(),
                         year: catalog.year,
                         file_index: idx + 1,
                         city_file_count: total,
                         is_city_start: idx == 0,
                         is_city_end: idx + 1 == total,
                         file_name: spec.file_name(FeatureType::Bldg),
+                        size_hint: spec.file_size,
                         gml_path,
                     };
                     if tx.send(Ok(item)).is_err() {
@@ -126,7 +118,46 @@ fn spawn_prefetcher(
     (rx, handle)
 }
 
+/// 全市区町村のカタログを先に読み、処理するファイルの数と大きさを確定する
+fn load_catalogs(
+    client: &PlateauClient,
+    cache: &PlateauCache,
+    cities: &[CitySummary],
+    max_files: Option<usize>,
+) -> Result<Vec<CityCatalog>> {
+    let mut progress = Progress::new(Unit::Count("cities"), cities.len() as u64);
+    let mut catalogs = Vec::with_capacity(cities.len());
+    let mut remaining = max_files.unwrap_or(usize::MAX);
+    for city in cities {
+        if remaining == 0 {
+            break;
+        }
+        runlog::set_context("city", &city.city_code);
+        match cache.city_catalog(client, &city.city_code)? {
+            Some(mut catalog) if !catalog.files.is_empty() => {
+                catalog.files.truncate(remaining);
+                remaining -= catalog.files.len();
+                catalogs.push(catalog);
+            }
+            Some(_) => {}
+            None => runlog::warn("no_catalog")
+                .kv("city", &city.city_code)
+                .kv("name", &city.city)
+                .emit(),
+        }
+        if let Some(line) = progress.advance(1) {
+            line.emit();
+        }
+    }
+    runlog::clear_context("city");
+    Ok(catalogs)
+}
+
 fn main() -> Result<()> {
+    runlog::report(run())
+}
+
+fn run() -> Result<()> {
     let cli = Cli::parse();
     let attrs = if cli.attributes.is_empty() {
         AttrKind::ALL.to_vec()
@@ -142,12 +173,36 @@ fn main() -> Result<()> {
     ZoomLevel::new(cli.zoom).map_err(|e| anyhow!("無効なズームレベルです ({}): {e}", cli.zoom))?;
 
     let s3_uploader = S3Uploader::from_env()?;
+    let mut phases = Vec::new();
+    if s3_uploader.is_some() {
+        phases.push("verify");
+    }
+    phases.extend(["catalog", "convert", "finish"]);
+    if s3_uploader.is_some() {
+        phases.push("upload");
+    }
+    runlog::start("plateau-bldg", &phases)
+        .kv("zoom", cli.zoom)
+        .kv(
+            "attributes",
+            attrs
+                .iter()
+                .map(|a| a.file_name())
+                .collect::<Vec<_>>()
+                .join(","),
+        )
+        .kv_opt("city", (!cli.city.is_empty()).then(|| cli.city.join(",")))
+        .kv_opt("max_files", cli.max_files)
+        .kv("cache_max_mb", cli.cache_max_mb)
+        .kv("output", cli.output_dir.display())
+        .emit();
+
     if let Some(uploader) = &s3_uploader {
-        println!("[{}] verifying S3 connection and write permissions...", ProgressTracker::timestamp());
+        runlog::phase("verify").emit();
         uploader.verify()?;
-        println!("[{}] S3 verification succeeded", ProgressTracker::timestamp());
     }
 
+    runlog::phase("catalog").emit();
     let client = PlateauClient::default();
     let cache = PlateauCache::new(cli.cache_dir.clone(), cli.refresh_cache, FeatureType::Bldg);
 
@@ -159,95 +214,146 @@ fn main() -> Result<()> {
     if cities.is_empty() {
         bail!("対象の自治体が見つかりません（--city の指定を確認してください）");
     }
-
-    let total_cities = cities.len();
-    println!(
-        "[{}] target: {} cities | zoom={} | attributes={}",
-        ProgressTracker::timestamp(),
-        total_cities,
-        cli.zoom,
-        attrs.len()
-    );
+    let catalogs = load_catalogs(&client, &cache, &cities, cli.max_files)?;
+    let total_cities = catalogs.len();
+    let total_files: usize = catalogs.iter().map(|c| c.files.len()).sum();
+    if total_files == 0 {
+        bail!("対象の GML ファイルが見つかりません");
+    }
+    let total_bytes: u64 = catalogs
+        .iter()
+        .flat_map(|c| &c.files)
+        .map(|f| f.file_size)
+        .sum();
+    let missing_sizes = catalogs
+        .iter()
+        .flat_map(|c| &c.files)
+        .filter(|f| f.file_size == 0)
+        .count();
+    // カタログにサイズがないファイルがあると重みが偏るので、そのときはファイル数で測る
+    let unit = if missing_sizes == 0 {
+        Unit::Bytes
+    } else {
+        runlog::warn("file_size_missing")
+            .kv("files", missing_sizes)
+            .kv("fallback", "count")
+            .emit();
+        Unit::Count("files")
+    };
 
     let compact_policy = CompactPolicy {
         min_bytes: 64 * 1024 * 1024,
         growth_ratio: 2.0,
     };
+    runlog::phase("convert")
+        .kv("cities", total_cities)
+        .kv("files", total_files)
+        .bytes("bytes", total_bytes)
+        .emit();
     let mut writer = BldgSidWriter::open(&cli.output_dir, cli.zoom, &attrs, compact_policy)?;
-    let (rx, prefetcher) =
-        spawn_prefetcher(cities, cli.cache_dir, cli.refresh_cache, cli.max_files);
+    let (rx, prefetcher) = spawn_prefetcher(catalogs, cli.cache_dir, cli.refresh_cache);
 
-    let mut progress = ProgressTracker::new(total_cities);
+    let mut progress = Progress::new(
+        unit,
+        match unit {
+            Unit::Bytes => total_bytes,
+            Unit::Count(_) => total_files as u64,
+        },
+    );
     let mut evictor = GmlCacheEvictor::new(Some(cli.cache_max_mb.saturating_mul(1024 * 1024)));
     let mut processed_files = 0usize;
     let mut processed_buildings = 0usize;
 
-    for item in rx {
+    loop {
+        let wait_started = Instant::now();
+        let Ok(item) = rx.recv() else { break };
         let item = item?;
+        let wait = wait_started.elapsed();
         if item.is_city_start {
-            println!(
-                "[{}] [{}/{}] city={} year={} files={}",
-                ProgressTracker::timestamp(),
-                item.city_index,
-                total_cities,
-                item.city_code,
-                item.year,
-                item.city_file_count
-            );
+            runlog::set_context("city", &item.city_code);
+            runlog::item("city")
+                .kv("n", format!("{}/{}", item.city_index, total_cities))
+                .kv("city", &item.city_code)
+                .kv("name", &item.city_name)
+                .kv("year", item.year)
+                .kv("files", item.city_file_count)
+                .emit();
         }
+        runlog::set_context("file", &item.file_name);
 
         let step_started = Instant::now();
+        let size = fs::metadata(&item.gml_path).map_or(0, |m| m.len());
         let count = writer.ingest_gml_file(&item.gml_path, None)?;
         evictor.on_processed(item.gml_path);
         processed_files += 1;
         processed_buildings += count;
-        println!(
-            "[{}]   - [{}/{}] {}: {} buildings ({} | total {} files / {} buildings | elapsed {})",
-            ProgressTracker::timestamp(),
-            item.file_index,
-            item.city_file_count,
-            item.file_name,
-            count,
-            ProgressTracker::format_step_duration(step_started.elapsed()),
-            processed_files,
-            processed_buildings,
-            progress.elapsed_str(),
-        );
+        runlog::item("gml")
+            .kv("city", &item.city_code)
+            .kv("n", format!("{}/{}", item.file_index, item.city_file_count))
+            .kv("file", &item.file_name)
+            .bytes("size", size)
+            .kv("buildings", count)
+            .kv("wait", runlog::fmt_duration(wait))
+            .took(step_started.elapsed())
+            .emit();
 
         if item.is_city_end {
             writer.checkpoint()?;
-            println!("{}", progress.on_city_completed());
+        }
+
+        let finish = runlog::compact_estimate(runlog::dir_bytes(&cli.output_dir));
+        let mut unknown = Vec::new();
+        if finish.is_none() {
+            unknown.push("finish");
+        }
+        if s3_uploader.is_some() {
+            unknown.push("upload");
+        }
+        progress.set_tail(finish.unwrap_or_default(), &unknown);
+        let amount = match unit {
+            Unit::Bytes => item.size_hint,
+            Unit::Count(_) => 1,
+        };
+        if let Some(line) = progress.advance(amount) {
+            line.kv("files", format!("{processed_files}/{total_files}"))
+                .kv("buildings", processed_buildings)
+                .kv("city", format!("{}/{}", item.city_index, total_cities))
+                .emit();
         }
     }
 
     prefetcher
         .join()
         .map_err(|_| anyhow!("先読みスレッドがパニックしました"))?;
+    let output_bytes = runlog::dir_bytes(&cli.output_dir);
+    runlog::phase("finish")
+        .bytes("output", output_bytes)
+        .kv_opt(
+            "estimate",
+            runlog::compact_estimate(output_bytes).map(runlog::fmt_duration),
+        )
+        .emit();
     writer.finish()?;
-    println!(
-        "[{}] done: {} files / {} buildings -> {} (elapsed {})",
-        ProgressTracker::timestamp(),
-        processed_files,
-        processed_buildings,
-        cli.output_dir.display(),
-        progress.elapsed_str(),
-    );
 
+    let files: Vec<(PathBuf, String)> = attrs
+        .iter()
+        .map(|kind| {
+            let name = kind.file_name().to_owned();
+            (cli.output_dir.join(&name), name)
+        })
+        .collect();
     if let Some(uploader) = s3_uploader {
-        let files: Vec<(PathBuf, String)> = attrs
-            .iter()
-            .map(|kind| {
-                let name = kind.file_name().to_owned();
-                (cli.output_dir.join(&name), name)
-            })
-            .collect();
-        println!(
-            "[{}] uploading {} files to S3...",
-            ProgressTracker::timestamp(),
-            files.len()
-        );
+        runlog::phase("upload")
+            .kv("files", files.len())
+            .bytes("bytes", runlog::dir_bytes(&cli.output_dir))
+            .emit();
         uploader.upload_files(&files)?;
-        println!("[{}] S3 upload completed", ProgressTracker::timestamp());
     }
+    runlog::done()
+        .kv("files", processed_files)
+        .kv("buildings", processed_buildings)
+        .bytes("output", runlog::dir_bytes(&cli.output_dir))
+        .kv("output_dir", cli.output_dir.display())
+        .emit();
     Ok(())
 }

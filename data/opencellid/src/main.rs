@@ -9,7 +9,8 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
-use plateau_common::{ProgressTracker, S3Uploader};
+use common::S3Uploader;
+use common::runlog::{self, Progress, Unit};
 use spatial_id::ZoomLevel;
 
 use crate::cell::{Carrier, Layer, Radio};
@@ -86,6 +87,10 @@ impl Cli {
 
 #[compio::main]
 async fn main() -> Result<()> {
+    runlog::report(run().await)
+}
+
+async fn run() -> Result<()> {
     let cli = Cli::parse();
     ZoomLevel::new(cli.zoom).map_err(|e| anyhow!("無効なズームレベルです ({}): {e}", cli.zoom))?;
 
@@ -94,39 +99,59 @@ async fn main() -> Result<()> {
     } else {
         S3Uploader::from_env()?
     };
+    let mut phases = Vec::new();
+    if s3_uploader.is_some() {
+        phases.push("verify");
+    }
+    if cli.input.is_none() {
+        phases.push("download");
+    }
+    phases.push("read");
+    if !cli.stats_only {
+        phases.push("convert");
+    }
+    if s3_uploader.is_some() {
+        phases.push("upload");
+    }
+    let filter = cli.filter();
+    runlog::start("opencellid", &phases)
+        .kv("zoom", cli.zoom)
+        .kv("f", cli.f)
+        .kv_opt(
+            "bbox",
+            cli.bbox
+                .map(|b| format!("{},{},{},{}", b.south, b.west, b.north, b.east)),
+        )
+        .kv("min_samples", cli.min_samples)
+        .kv("min_range", cli.min_range)
+        .kv("max_range_lte", cli.max_range_lte)
+        .kv("max_range_nr", cli.max_range_nr)
+        .kv("stats_only", cli.stats_only)
+        .kv_opt("input", cli.input.as_ref().map(|p| p.display()))
+        .kv("output", cli.output_dir.display())
+        .emit();
+
     if let Some(uploader) = &s3_uploader {
-        println!(
-            "[{}] verifying S3 connection and write permissions...",
-            ProgressTracker::timestamp()
-        );
+        runlog::phase("verify").emit();
         uploader.verify()?;
-        println!(
-            "[{}] S3 verification succeeded",
-            ProgressTracker::timestamp()
-        );
     }
 
     let input = match &cli.input {
         Some(path) => path.clone(),
         None => {
+            runlog::phase("download").emit();
             let token = cli
                 .token
                 .as_deref()
                 .context("OPENCELLID_TOKEN か --token、または --input を指定してください")?;
-            println!(
-                "[{}] fetching OpenCelliD cell_towers.csv.gz...",
-                ProgressTracker::timestamp()
-            );
             CellSource::new(cli.cache_dir.clone(), cli.refresh_cache).fetch(token)?
         }
     };
 
-    let filter = cli.filter();
-    println!(
-        "[{}] reading {}...",
-        ProgressTracker::timestamp(),
-        input.display()
-    );
+    runlog::phase("read")
+        .kv("file", input.display())
+        .bytes("size", fs::metadata(&input).map_or(0, |m| m.len()))
+        .emit();
     let table = CellTable::read_gz(&input, &filter)?;
     for carrier in Carrier::ALL {
         for radio in Radio::ALL {
@@ -135,18 +160,28 @@ async fn main() -> Result<()> {
                 .get(&Layer { carrier, radio })
                 .map_or(&[][..], Vec::as_slice);
             let known = cells.iter().filter(|c| c.signal_dbm.is_some()).count();
-            println!(
-                "{carrier}-{radio}: {} cells, signal recorded {} ({:.1}%)",
-                cells.len(),
-                known,
-                100.0 * known as f64 / cells.len().max(1) as f64
-            );
+            runlog::item("layer")
+                .kv("layer", format!("{carrier}-{radio}"))
+                .kv("cells", cells.len())
+                .kv("signal_known", known)
+                .kv(
+                    "signal_pct",
+                    format!("{:.1}", 100.0 * known as f64 / cells.len().max(1) as f64),
+                )
+                .emit();
         }
     }
     for ((mcc, mnc), count) in &table.unmapped {
-        println!("unmapped PLMN {mcc}-{mnc:02}: {count} cells");
+        runlog::warn("unmapped_plmn")
+            .kv("plmn", format!("{mcc}-{mnc:02}"))
+            .kv("cells", count)
+            .emit();
     }
     if cli.stats_only {
+        runlog::done()
+            .kv("layers", table.layers.len())
+            .kv("cells", table.layers.values().map(Vec::len).sum::<usize>())
+            .emit();
         return Ok(());
     }
 
@@ -161,35 +196,59 @@ async fn main() -> Result<()> {
         f: cli.f,
         filter,
     };
-    let mut progress = ProgressTracker::with_unit(table.layers.len(), "files");
+    let total_cells: usize = table.layers.values().map(Vec::len).sum();
+    runlog::phase("convert")
+        .kv("files", table.layers.len())
+        .kv("cells", total_cells)
+        .emit();
+    // 書き込みの時間はおおよそセルの数に比例するので、セル数で進み具合を測る
+    let mut progress = Progress::new(Unit::Count("cells"), total_cells as u64);
+    let unknown: &[&str] = if s3_uploader.is_some() {
+        &["upload"]
+    } else {
+        &[]
+    };
+    progress.set_tail(Default::default(), unknown);
     let mut outputs = Vec::new();
-    for (layer, cells) in &table.layers {
+    let mut total_ids = 0usize;
+    for (n, (layer, cells)) in table.layers.iter().enumerate() {
         let started = Instant::now();
         let name = layer.file_name();
+        runlog::set_context("file", &name);
         let path = cli.output_dir.join(&name);
         let count = writer.write(&path, cells).await?;
-        println!(
-            "{} | {name}: {} cells -> {count} range_ids in {}",
-            progress.advance(1),
-            cells.len(),
-            ProgressTracker::format_step_duration(started.elapsed()),
-        );
+        total_ids += count;
+        runlog::item("file")
+            .kv("n", format!("{}/{}", n + 1, table.layers.len()))
+            .kv("file", &name)
+            .kv("cells", cells.len())
+            .kv("range_ids", count)
+            .bytes("size", fs::metadata(&path).map_or(0, |m| m.len()))
+            .took(started.elapsed())
+            .emit();
+        // 1ファイルごとにしか進まないので、毎回 progress 行を出す
+        progress.advance(cells.len() as u64);
+        progress
+            .line()
+            .kv("files", format!("{}/{}", n + 1, table.layers.len()))
+            .emit();
         outputs.push((path, name));
     }
+    runlog::clear_context("file");
 
     if let Some(uploader) = s3_uploader {
-        println!(
-            "[{}] uploading {} files to S3...",
-            ProgressTracker::timestamp(),
-            outputs.len()
-        );
+        runlog::phase("upload")
+            .kv("files", outputs.len())
+            .bytes("bytes", runlog::dir_bytes(&cli.output_dir))
+            .emit();
         uploader.upload_files(&outputs)?;
-        println!("[{}] S3 upload completed", ProgressTracker::timestamp());
     }
-    println!(
-        "[{}] done (elapsed {})",
-        ProgressTracker::timestamp(),
-        progress.elapsed_str()
-    );
+    runlog::done()
+        .kv("files", outputs.len())
+        .kv("cells", total_cells)
+        .kv("range_ids", total_ids)
+        .bytes("output", runlog::dir_bytes(&cli.output_dir))
+        .kv("output_dir", cli.output_dir.display())
+        .emit();
     Ok(())
 }

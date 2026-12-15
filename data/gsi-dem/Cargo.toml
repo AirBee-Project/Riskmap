@@ -7,7 +7,7 @@ version.workspace = true
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 compio = { version = "0.19", features = ["runtime", "polling"] }
-plateau-common = { path = "../plateau-common" }
+common = { path = "../common" }
 png = "0.17"
 rayon = "1"
 serde = { version = "1", features = ["derive"] }

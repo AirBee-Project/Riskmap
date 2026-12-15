@@ -4,12 +4,23 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
+use common::runlog;
 use compio::runtime::Runtime;
 use spatial_id::RangeId;
 use spatial_id::collection::DiskValue;
 use spatial_id::collection::disk::SpatialIdMap;
+
+/// compact して、かかった時間とサイズをログに書く
+async fn compact_logged<V: DiskValue>(map: &mut SpatialIdMap<V>, label: &str) -> Result<()> {
+    let before = map.file_size();
+    let started = Instant::now();
+    map.compact().await?;
+    runlog::compacted(label, before, map.file_size(), started.elapsed());
+    Ok(())
+}
 
 /// ファイルがどこまで大きくなったら詰め直すかの基準。
 #[derive(Debug, Clone, Copy)]
@@ -106,6 +117,7 @@ impl<V: DiskValue + Send + 'static> SidWriter<V> {
                 return Ok(());
             }
         };
+        let label = runlog::file_label(&path);
         let mut last_compacted_bytes = map.file_size();
         while let Ok(cmd) = rx.recv() {
             match cmd {
@@ -114,13 +126,13 @@ impl<V: DiskValue + Send + 'static> SidWriter<V> {
                         map.insert(id, value).await?;
                     }
                     if compact_policy.should_compact(map.file_size(), last_compacted_bytes) {
-                        map.compact().await?;
+                        compact_logged(&mut map, &label).await?;
                         last_compacted_bytes = map.file_size();
                     }
                 }
                 WorkerCommand::Checkpoint => {
                     if compact_policy.should_compact(map.file_size(), last_compacted_bytes) {
-                        map.compact().await?;
+                        compact_logged(&mut map, &label).await?;
                         last_compacted_bytes = map.file_size();
                     } else {
                         map.commit().await?;
@@ -129,7 +141,7 @@ impl<V: DiskValue + Send + 'static> SidWriter<V> {
                 WorkerCommand::Finish => break,
             }
         }
-        map.compact().await?;
+        compact_logged(&mut map, &label).await?;
         map.close().await?;
         Ok(())
     }

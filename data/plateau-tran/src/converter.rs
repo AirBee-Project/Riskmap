@@ -5,9 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
 use clap::ValueEnum;
+use common::runlog;
 use compio::runtime::Runtime;
 use rayon::prelude::*;
 use spatial_id::SingleId;
@@ -175,11 +177,16 @@ static COMPACT_GATE: Mutex<()> = Mutex::new(());
     clippy::await_holding_lock,
     reason = "ワーカーごとに専用スレッドの単一ランタイムなので、待つ間スレッドを止めてよい"
 )]
-async fn compact_exclusive<V: DiskValue>(map: &mut SpatialIdMap<V>) -> Result<()> {
+async fn compact_exclusive<V: DiskValue>(map: &mut SpatialIdMap<V>, label: &str) -> Result<()> {
     let _gate = COMPACT_GATE.lock().unwrap_or_else(PoisonError::into_inner);
+    // 待ち時間を含めないよう、ゲートを取ってから測る
+    let before = map.file_size();
+    let started = Instant::now();
     let result = map.compact().await;
     release_freed_memory();
-    Ok(result?)
+    result?;
+    runlog::compacted(label, before, map.file_size(), started.elapsed());
+    Ok(())
 }
 
 /// 解放したメモリを OS に返す。glibc は解放した領域を手元に残すので、呼ばないとプロセスのメモリが減らない。
@@ -212,7 +219,8 @@ impl WorkerHandle {
         let join = thread::Builder::new()
             .name(format!("sid-{}", kind.file_name()))
             .spawn(move || -> Result<()> {
-                let rt = match Runtime::new().context("compio ランタイムの起動に失敗しました") {
+                let rt = match Runtime::new().context("compio ランタイムの起動に失敗しました")
+                {
                     Ok(rt) => rt,
                     Err(err) => {
                         let _ = ready_tx.send(Err(err));
@@ -252,6 +260,10 @@ impl WorkerHandle {
                 return Ok(());
             }
         };
+        let label = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
         let mut last_compacted_bytes = map.file_size();
         while let Ok(cmd) = rx.recv() {
             match cmd {
@@ -262,13 +274,13 @@ impl WorkerHandle {
                         }
                     }
                     if compact_policy.should_compact(map.file_size(), last_compacted_bytes) {
-                        compact_exclusive(&mut map).await?;
+                        compact_exclusive(&mut map, &label).await?;
                         last_compacted_bytes = map.file_size();
                     }
                 }
                 WorkerCommand::Checkpoint => {
                     if compact_policy.should_compact(map.file_size(), last_compacted_bytes) {
-                        compact_exclusive(&mut map).await?;
+                        compact_exclusive(&mut map, &label).await?;
                         last_compacted_bytes = map.file_size();
                     } else {
                         map.commit().await?;
@@ -277,7 +289,7 @@ impl WorkerHandle {
                 WorkerCommand::Finish => break,
             }
         }
-        compact_exclusive(&mut map).await?;
+        compact_exclusive(&mut map, &label).await?;
         map.close().await?;
         Ok(())
     }
@@ -289,7 +301,12 @@ impl WorkerHandle {
         if let Some(join) = self.join.take() {
             match join.join() {
                 Ok(Err(err)) => return Err(err),
-                Err(_) => return Err(anyhow!("ワーカーがパニックしました: {}", self.kind.file_name())),
+                Err(_) => {
+                    return Err(anyhow!(
+                        "ワーカーがパニックしました: {}",
+                        self.kind.file_name()
+                    ));
+                }
                 Ok(Ok(())) => {}
             }
         }
